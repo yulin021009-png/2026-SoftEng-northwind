@@ -1,4 +1,6 @@
 <img width="631" height="452" alt="image" src="https://github.com/user-attachments/assets/a58b35e3-0409-4d12-b35c-7aee2d8d7ab3" />
+
+     
 # 02_api_doc.md — Northwind B2B API 規格（範例版）
 
 ## 目錄
