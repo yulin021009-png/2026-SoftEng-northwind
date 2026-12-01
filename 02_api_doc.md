@@ -34,4 +34,15 @@
 * **認證標頭**：
   ```http
   Authorization: Bearer <token>
+### Request Payload（範本）
+
+```json
+{
+  "customer_id": "ALFKI",
+  "items": [
+    {
+      "product_id": 1,
+      "quantity": 10
+    }
+  ]
 }
