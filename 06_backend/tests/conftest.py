@@ -22,14 +22,15 @@ INSERT INTO customers VALUES
 INSERT INTO shippers VALUES (1, 'Speedy Express', '(503) 555-9831');
 INSERT INTO suppliers VALUES (1, 'Exotic Liquids', 'Charlotte Cooper', '(171) 555-2222');
 INSERT INTO categories VALUES (1, 'Beverages');
-INSERT INTO products VALUES
+INSERT INTO products (product_id, product_name, supplier_id, category_id, unit_price, units_in_stock,
+  units_on_order, reorder_level, discontinued) VALUES
   (1, 'Chai', 1, 1, 18, 39, 0, 10, 0),
   (2, 'Chang', 1, 1, 19, 5, 40, 25, 0);
 INSERT INTO orders VALUES
   (100, 'ALFKI', 1, '1998-05-01', '1998-05-29', NULL, 1, 10.5, 'Alfreds', 'Obere Str. 57', 'Berlin', '12209', 'Germany'),
   (101, 'ALFKI', 1, '1998-01-01', '1998-01-29', '1998-01-05', 1, 5, 'Alfreds', 'Obere Str. 57', 'Berlin', '12209', 'Germany'),
   (200, 'ALFKI', 2, '1998-02-01', '1998-02-28', NULL, 1, 1, 'Alfreds', 'Obere Str. 57', 'Berlin', '12209', 'Germany');
-INSERT INTO order_details VALUES
+INSERT INTO order_details (order_id, product_id, unit_price, quantity, discount) VALUES
   (100, 1, 18, 10, 0), (100, 2, 19, 20, 0.1),
   (101, 2, 19, 50, 0),
   (200, 2, 19, 30, 0);

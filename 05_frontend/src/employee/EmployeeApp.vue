@@ -57,6 +57,7 @@ onBeforeUnmount(() => {
       <div class="navbar-nav me-auto">
         <RouterLink class="nav-link" active-class="active" exact-active-class="active" :to="{ name: 'dashboard' }">我的訂單</RouterLink>
         <RouterLink class="nav-link" active-class="active" :to="{ name: 'restock' }">補貨紀錄</RouterLink>
+        <RouterLink class="nav-link" active-class="active" :to="{ name: 'stock' }">庫存與叫貨</RouterLink>
       </div>
       <div class="d-flex align-items-center gap-3">
         <span class="badge" :class="healthBadge.cls" :title="healthBadge.title">{{ healthBadge.text }}</span>

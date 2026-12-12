@@ -56,9 +56,16 @@ Northwind 資料庫託管於 Neon（PostgreSQL 18），`public` schema 共 16 �
 | `GET` | `/orders/{order_id}` | 核心：訂單明細＋客戶＋物流商＋物流歷程＋商品庫存與缺貨數量 |
 | `POST` | `/orders/{order_id}/restock-notifications` | 核心：對缺貨商品發送補貨通知（附客戶名稱、電話、地址） |
 | `GET` | `/restock-notifications` | 查詢我發出的補貨通知紀錄（可用 `order_id` 篩選） |
+| `GET` | `/stock` | 商品庫存、叫貨箱數與未到貨的叫貨單（停售商品只列出叫貨中的） |
+| `PUT` | `/stock/{product_id}` | 設定叫貨箱數，`{ "restock_qty": 20 }`（1～1000） |
+| `POST` | `/stock/{product_id}/supply-requests` | 對低庫存商品手動叫貨（庫存足夠或已叫貨未到回 `409`） |
+| `POST` | `/supply-requests/{request_id}/receive` | 到貨入庫，並依訂單先後補給等貨中的訂單 |
 | `GET` | `/health` | Neon／SQLite 連線狀態與最後同步時間 |
 
 **缺貨定義**：訂單尚未出貨（`shipped_date` 為 NULL），且明細的訂購數量 `quantity` 大於商品庫存 `units_in_stock`；缺貨數量 = `quantity − units_in_stock`。
+B2B 訂單下單時即扣庫存，改以 `allocated_qty`（已配貨數量）計算：缺貨數量 = `quantity − allocated_qty`。
+
+**自動叫貨**：B2B 下單後庫存低於 5 箱，且該商品沒有未到貨的叫貨單時，自動建立 `supply_requests`，數量為商品的 `restock_qty`。需先執行 `03_db_seed_and_rules/stock_schema.sql`。
 
 ### E-1. `POST /auth/login`
 
@@ -140,19 +147,21 @@ Northwind 資料庫託管於 Neon（PostgreSQL 18），`public` schema 共 16 �
 
 ```json
 // Request（product_ids 可省略 = 通知此訂單所有缺貨且尚未通知的商品）
-{ "product_ids": [60] }
+// quantities 為各商品的叫貨箱數，不可少於所有未出貨訂單的總缺貨量；省略則自動決定
+{ "product_ids": [60], "quantities": { "60": 30 } }
 
 // 201 Created
 {
   "order_id": 11058,
-  "created": [ { "notification_id": 1, "product_id": 60, "product_name": "Camembert Pierrot", "supplier": "Gai pâturage", "shortfall_qty": 2 } ],
+  "created": [ { "notification_id": 1, "product_id": 60, "product_name": "Camembert Pierrot", "supplier": "Gai pâturage", "shortfall_qty": 2, "supply_qty": 30 } ],
   "skipped": [ { "product_id": 21, "reason": "庫存足夠" } ],
   "database": "neon",
   "sync_status": "synced"
 }
 ```
-`409`：訂單已出貨或沒有缺貨商品；`400`：`product_ids` 含不屬於此訂單的商品。同一訂單同一商品重複發送會列在 `skipped`（`已發送過補貨通知`）。
-Neon 斷線時通知會寫入 SQLite，`sync_status` 為 `pending`，Neon 恢復後由同步排程回寫。
+`409`：訂單已出貨或沒有缺貨商品；`400`：`product_ids` 含不屬於此訂單的商品，或叫貨數量少於總缺貨量。同一訂單同一商品重複發送會列在 `skipped`（`已發送過補貨通知`）。
+商品已有未到貨的叫貨單時，會把該叫貨單改為新的數量。
+Neon 斷線時只記錄通知、不叫貨（`supply_qty` 為 `null`）；通知會寫入 SQLite，`sync_status` 為 `pending`，Neon 恢復後由同步排程回寫。
 
 ### E-6. `GET /health`
 

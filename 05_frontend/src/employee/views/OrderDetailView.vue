@@ -29,15 +29,49 @@ async function load() {
   }
 }
 
-async function sendRestock() {
-  if (!selected.value.length) return
-  sending.value = true
+// 補貨視窗：各商品的補貨數量 X，不可少於所有未出貨訂單的總缺貨量 A
+const dialog = ref(null)
+const dialogItems = ref([])
+const dialogError = ref('')
+
+const isValidQty = (i) => Number.isInteger(i.qty) && i.qty >= i.min && i.qty <= 10000
+const canSend = computed(() => dialogItems.value.length > 0 && dialogItems.value.every(isValidQty))
+
+async function openRestockDialog() {
+  const ids = [...selected.value]
+  if (!ids.length) return
   result.value = null
+  dialogError.value = ''
+  // 重新讀取，避免其他訂單剛進來時顯示舊的缺貨量
+  await load()
+  dialogItems.value = notifiable.value
+    .filter((i) => ids.includes(i.product_id))
+    .map((i) => ({
+      product_id: i.product_id,
+      product_name: i.product_name,
+      supplier: i.supplier.company_name,
+      shortfall: i.shortfall_qty,
+      min: i.total_shortage_qty,
+      ordered: i.open_request_qty,
+      qty: Math.max(i.total_shortage_qty, i.restock_qty, i.open_request_qty ?? 0),
+    }))
+  selected.value = dialogItems.value.map((i) => i.product_id)
+  if (dialogItems.value.length) dialog.value.showModal()
+}
+
+async function sendRestock() {
+  if (!canSend.value) return
+  sending.value = true
+  dialogError.value = ''
   try {
-    result.value = await api.sendRestock(props.id, selected.value)
+    result.value = await api.sendRestock(
+      props.id,
+      Object.fromEntries(dialogItems.value.map((i) => [i.product_id, i.qty])),
+    )
+    dialog.value.close()
     await load()
   } catch (e) {
-    result.value = { error: e.message }
+    dialogError.value = e.message
   } finally {
     sending.value = false
   }
@@ -111,9 +145,8 @@ watch(() => props.id, () => { result.value = null; load() }, { immediate: true }
           v-if="order.status === 'pending' && notifiable.length"
           class="btn btn-danger btn-sm"
           :disabled="!selected.length || sending"
-          @click="sendRestock"
+          @click="openRestockDialog"
         >
-          <span v-if="sending" class="spinner-border spinner-border-sm me-1"></span>
           通知供應商補貨（{{ selected.length }}）
         </button>
       </div>
@@ -122,8 +155,8 @@ watch(() => props.id, () => { result.value = null; load() }, { immediate: true }
         <div v-if="result.error" class="alert alert-danger py-2 mb-0">{{ result.error }}</div>
         <div v-else class="alert alert-success py-2 mb-0">
           已發送 {{ result.created.length }} 筆補貨通知
-          <span v-if="result.created.length">：{{ result.created.map((c) => `${c.product_name} → ${c.supplier}`).join('、') }}</span>
-          <span v-if="result.sync_status === 'pending'">（目前為備援模式，Neon 恢復後自動回寫）</span>
+          <span v-if="result.created.length">：{{ result.created.map((c) => `${c.product_name}${c.supply_qty ? ` ${c.supply_qty} 箱` : ''} → ${c.supplier}`).join('、') }}</span>
+          <span v-if="result.sync_status === 'pending'">（目前為備援模式，只記錄通知、尚未叫貨；Neon 恢復後請到「庫存與叫貨」叫貨）</span>
           <RouterLink :to="{ name: 'restock' }" class="ms-2">查看紀錄</RouterLink>
         </div>
       </div>
@@ -166,7 +199,10 @@ watch(() => props.id, () => { result.value = null; load() }, { immediate: true }
                 <div v-if="item.supplier" class="text-secondary">{{ item.supplier.phone }}</div>
               </td>
               <td class="text-end">{{ money(item.unit_price) }}</td>
-              <td class="text-end">{{ item.quantity }}</td>
+              <td class="text-end">
+                {{ item.quantity }}
+                <div v-if="item.allocated_qty !== null && order.status === 'pending'" class="small text-secondary">已配貨 {{ item.allocated_qty }}</div>
+              </td>
               <td class="text-end">{{ percent(item.discount) }}</td>
               <td class="text-end">{{ money(item.line_total) }}</td>
               <td class="text-end" :class="{ 'shortage-text': item.is_shortage }">{{ item.units_in_stock }}</td>
@@ -193,5 +229,55 @@ watch(() => props.id, () => { result.value = null; load() }, { immediate: true }
         </table>
       </div>
     </div>
+
+    <dialog ref="dialog" class="restock-dialog" aria-labelledby="restock-title">
+      <h2 id="restock-title" class="h5">要向供應商補多少箱？</h2>
+      <p class="small text-secondary">
+        補貨數量不可少於「所有訂單總缺貨」。多補的部分會顯示在 B2B 目錄，供新訂單使用。
+      </p>
+      <div v-if="dialogError" class="alert alert-danger py-2">{{ dialogError }}</div>
+      <table class="table align-middle">
+        <thead>
+          <tr>
+            <th>商品</th>
+            <th class="text-end">此訂單缺貨</th>
+            <th class="text-end">所有訂單總缺貨</th>
+            <th>補貨數量（箱）</th>
+            <th class="text-end">可供新訂單</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="i in dialogItems" :key="i.product_id">
+            <td>
+              {{ i.product_name }}
+              <div class="small text-secondary">{{ i.supplier }}</div>
+              <div v-if="i.ordered" class="small text-warning-emphasis">已叫貨 {{ i.ordered }} 箱，送出後改為新數量</div>
+            </td>
+            <td class="text-end">{{ i.shortfall }}</td>
+            <td class="text-end shortage-text">{{ i.min }}</td>
+            <td>
+              <input
+                v-model.number="i.qty"
+                type="number"
+                :min="i.min"
+                max="10000"
+                class="form-control form-control-sm"
+                :class="{ 'is-invalid': !isValidQty(i) }"
+                :aria-label="`${i.product_name} 補貨數量`"
+              />
+              <div class="invalid-feedback">請輸入 {{ i.min }}～10000 的整數</div>
+            </td>
+            <td class="text-end">{{ isValidQty(i) ? i.qty - i.min : '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-outline-secondary" :disabled="sending" @click="dialog.close()">取消</button>
+        <button type="button" class="btn btn-danger" :disabled="!canSend || sending" @click="sendRestock">
+          <span v-if="sending" class="spinner-border spinner-border-sm me-1"></span>
+          確認補貨
+        </button>
+      </div>
+    </dialog>
   </template>
 </template>

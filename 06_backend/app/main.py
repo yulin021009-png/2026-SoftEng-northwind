@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from .config import Settings, get_settings
 from .db.router import DatabaseUnavailable, DBRouter
 from .db.sync import sync_now
-from .routers import auth, health, me, orders
+from .routers import auth, health, me, orders, stock
 
 API_PREFIX = "/api/employee"
 
@@ -78,7 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     api = APIRouter(prefix=API_PREFIX)
-    for r in (auth.router, me.router, orders.router, health.router):
+    for r in (auth.router, me.router, orders.router, stock.router, health.router):
         api.include_router(r)
     app.include_router(api)
     return app

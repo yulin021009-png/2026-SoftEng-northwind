@@ -2,6 +2,9 @@ import { ref, computed } from 'vue'
 
 export const ambientFreeThreshold = 15000
 
+// Cases a buyer may order beyond current stock; must match MAX_OVER_STOCK in 04_backend/index.js
+export const maxOverStock = 10
+
 export const cartItems = ref([])
 
 export const orderHistory = ref([])

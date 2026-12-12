@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS products (
     units_in_stock INTEGER,
     units_on_order INTEGER,
     reorder_level  INTEGER,
-    discontinued   INTEGER NOT NULL
+    discontinued   INTEGER NOT NULL,
+    restock_qty    INTEGER NOT NULL DEFAULT 20
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -107,8 +108,21 @@ CREATE TABLE IF NOT EXISTS order_details (
     unit_price REAL NOT NULL,
     quantity   INTEGER NOT NULL,
     discount   REAL NOT NULL,
+    allocated_qty INTEGER,
     PRIMARY KEY (order_id, product_id)
 );
+
+CREATE TABLE IF NOT EXISTS supply_requests (
+    request_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id  INTEGER NOT NULL,
+    supplier_id INTEGER NOT NULL,
+    quantity    INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'ordered',
+    created_at  TEXT NOT NULL,
+    received_at TEXT,
+    received_by INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_supply_requests_open ON supply_requests (product_id) WHERE status = 'ordered';
 
 CREATE TABLE IF NOT EXISTS restock_notifications (
     notification_id  INTEGER PRIMARY KEY AUTOINCREMENT,
