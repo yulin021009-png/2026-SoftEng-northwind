@@ -1,28 +1,34 @@
 <script setup>
 import { ref, computed } from 'vue'
 import CatalogView from './views/CatalogView.vue'
+import LoginView from './views/LoginView.vue'
+import OrdersView from './views/OrdersView.vue'
 import {
   cartItems,
   cartTotalBoxes,
+  orderHistory,
   ambientFreeThreshold,
   formatTWD
 } from './data/mockData'
 
-// 'catalog' (企業採購目錄) | 'checkout-flow' (01 購物車 → 02 結帳 → 03 訂單成立與付款)
+// 'login' (企業登入與開通) | 'catalog' (企業採購目錄) | 'orders' (歷史採購紀錄) | 'checkout-flow' (01 購物車 → 02 結帳 → 03 訂單成立與付款)
 const activeTab = ref('catalog')
 const currentStep = ref('cart')
 
+const isLoggedIn = ref(false)
+const currentCompany = ref(null)
+
 const buyerInfo = ref({
-  companyName: '北風連鎖餐飲股份有限公司',
-  taxId: '24581930',
-  contactName: '林採購',
-  phone: '02-2700-8899',
-  address: '台北市大安區信義路四段 188 號 7 樓',
+  companyName: '',
+  taxId: '',
+  contactName: '',
+  phone: '',
+  address: '',
   shippingMethod: 'hct-ambient',
   paymentMethod: 'gateway-card',
   invoiceType: 'triplicate',
-  poNumber: 'PO-202612-0042',
-  note: '請由貨梯進場，收貨前先致電採購窗口'
+  poNumber: '',
+  note: ''
 })
 
 const requiredFields = [
@@ -179,8 +185,43 @@ const remainingForFreeShipping = computed(() =>
   Math.max(0, ambientFreeThreshold - subtotalBeforeTax.value)
 )
 
+function handleLoginSuccess(companyProfile) {
+  isLoggedIn.value = true
+  currentCompany.value = {
+    email: companyProfile.email,
+    companyName: companyProfile.companyName,
+    taxId: companyProfile.taxId
+  }
+  buyerInfo.value.companyName = companyProfile.companyName
+  buyerInfo.value.taxId = companyProfile.taxId
+  buyerInfo.value.contactName = companyProfile.contactName
+  buyerInfo.value.phone = companyProfile.phone
+  buyerInfo.value.address = companyProfile.address
+  openCatalog()
+}
+
+function handleLogout() {
+  isLoggedIn.value = false
+  currentCompany.value = null
+  buyerInfo.value.companyName = ''
+  buyerInfo.value.taxId = ''
+  buyerInfo.value.contactName = ''
+  buyerInfo.value.phone = ''
+  buyerInfo.value.address = ''
+}
+
+function openLogin() {
+  activeTab.value = 'login'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
 function openCatalog() {
   activeTab.value = 'catalog'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function openOrders() {
+  activeTab.value = 'orders'
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -261,11 +302,11 @@ function submitB2BOrder() {
   if (!validateBuyerInfo()) return
 
   const suffix = Date.now().toString().slice(-8)
-  copiedAccount.value = false
-  createdOrder.value = {
+  const submittedAt = new Date().toLocaleString('zh-TW')
+  const orderRecord = {
     orderNo: `NW-${suffix}`,
     status: 'PENDING_PAYMENT',
-    submittedAt: new Date().toLocaleString('zh-TW'),
+    submittedAt,
     paidAt: null,
     companyName: buyerInfo.value.companyName.trim(),
     taxId: buyerInfo.value.taxId.trim(),
@@ -285,6 +326,9 @@ function submitB2BOrder() {
     grandTotal: grandTotal.value
   }
 
+  createdOrder.value = orderRecord
+  orderHistory.value = [orderRecord, ...orderHistory.value]
+  copiedAccount.value = false
   currentStep.value = 'confirmed'
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
@@ -300,8 +344,14 @@ async function copyVirtualAccount(acc) {
 
 function simulatePaymentSuccess() {
   if (!createdOrder.value) return
+  const paidAt = new Date().toLocaleString('zh-TW')
   createdOrder.value.status = 'PAID_READY_TO_SHIP'
-  createdOrder.value.paidAt = new Date().toLocaleString('zh-TW')
+  createdOrder.value.paidAt = paidAt
+  const target = orderHistory.value.find((o) => o.orderNo === createdOrder.value.orderNo)
+  if (target) {
+    target.status = 'PAID_READY_TO_SHIP'
+    target.paidAt = paidAt
+  }
 }
 </script>
 
@@ -311,7 +361,7 @@ function simulatePaymentSuccess() {
       <div class="top-bar-inner">
         <div class="brand-group">
           <span class="brand-badge">NORTHWIND B2B</span>
-          <span class="env-tag">Northwind 企業採購</span>
+
           <nav class="main-nav">
             <button
               type="button"
@@ -329,37 +379,73 @@ function simulatePaymentSuccess() {
             >
               採購購物車（{{ cartItems.length }}）
             </button>
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ active: activeTab === 'orders' }"
+              @click="openOrders"
+            >
+              歷史訂單（{{ orderHistory.length }}）
+            </button>
           </nav>
         </div>
 
-        <div v-if="activeTab === 'checkout-flow'" class="step-indicator">
-          <button
-            type="button"
-            class="step-btn"
-            :class="{ active: currentStep === 'cart', done: currentStep !== 'cart' }"
-            @click="openCart"
-          >
-            01 採購購物車（{{ cartItems.length }}）
-          </button>
-          <span class="step-divider">›</span>
-          <span
-            class="step"
-            :class="{ active: currentStep === 'checkout', done: currentStep === 'confirmed' }"
-          >
-            02 企業結帳與發票
-          </span>
-          <span class="step-divider">›</span>
-          <span class="step" :class="{ active: currentStep === 'confirmed' }">
-            03 訂單成立與付款
-          </span>
-        </div>
-        <div v-else class="cart-pill-summary">
-          購物車共 {{ cartItems.length }} 項 / {{ cartTotalBoxes }} 箱
+        <div class="right-header-meta">
+          <div v-if="activeTab === 'checkout-flow'" class="step-indicator">
+            <button
+              type="button"
+              class="step-btn"
+              :class="{ active: currentStep === 'cart', done: currentStep !== 'cart' }"
+              @click="openCart"
+            >
+              01 購物車
+            </button>
+            <span class="step-divider">›</span>
+            <span
+              class="step"
+              :class="{ active: currentStep === 'checkout', done: currentStep === 'confirmed' }"
+            >
+              02 結帳
+            </span>
+            <span class="step-divider">›</span>
+            <span class="step" :class="{ active: currentStep === 'confirmed' }">
+              03 訂單成立
+            </span>
+          </div>
+          <div v-else class="cart-pill-summary">
+            {{ cartItems.length }} 項 / {{ cartTotalBoxes }} 箱
+          </div>
+
+          <span class="header-sep">|</span>
+
+          <template v-if="isLoggedIn && currentCompany">
+            <span class="logged-in-pill">
+              已登入・{{ currentCompany.companyName }}（{{ currentCompany.taxId }}）
+            </span>
+            <button type="button" class="account-ghost-btn" @click="handleLogout">
+              登出
+            </button>
+          </template>
+
+          <template v-else>
+            <span class="guest-pill">尚未登入</span>
+            <button
+              type="button"
+              class="login-action-btn"
+              :class="{ active: activeTab === 'login' }"
+              @click="openLogin"
+            >
+              企業登入 / 開通
+            </button>
+          </template>
         </div>
       </div>
     </header>
 
-    <section v-if="!(activeTab === 'checkout-flow' && currentStep === 'confirmed')" class="promo-banner">
+    <section
+      v-if="activeTab !== 'login' && !(activeTab === 'checkout-flow' && currentStep === 'confirmed')"
+      class="promo-banner"
+    >
       <div class="promo-inner">
         <div class="promo-text">
           <strong class="promo-highlight">Northwind 商業貨運</strong>
@@ -383,10 +469,16 @@ function simulatePaymentSuccess() {
       </div>
     </section>
 
-    <!-- 畫面二：企業採購目錄頁 -->
-    <CatalogView v-if="activeTab === 'catalog'" @go-cart="openCart" />
+    <LoginView v-if="activeTab === 'login'" @login-success="handleLoginSuccess" />
 
-    <!-- 畫面一：03 訂單成立與付款 -->
+    <CatalogView v-else-if="activeTab === 'catalog'" @go-cart="openCart" />
+
+    <OrdersView
+      v-else-if="activeTab === 'orders'"
+      @go-cart="openCart"
+      @go-catalog="openCatalog"
+    />
+
     <main v-else-if="currentStep === 'confirmed' && createdOrder" class="confirmed-container">
       <section class="card status-hero-card">
         <div class="status-top">
@@ -436,8 +528,8 @@ function simulatePaymentSuccess() {
             <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
               前往第三方金流付款（{{ formatTWD(createdOrder.grandTotal) }}）
             </button>
-            <button type="button" class="secondary-btn" @click="openCart">
-              返回採購購物車
+            <button type="button" class="secondary-btn" @click="openOrders">
+              查看歷史訂單
             </button>
           </div>
           <div v-else class="paid-banner">
@@ -468,8 +560,8 @@ function simulatePaymentSuccess() {
             <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
               模擬銀行入帳回傳（更新為已付款）
             </button>
-            <button type="button" class="secondary-btn" @click="openCart">
-              返回採購購物車
+            <button type="button" class="secondary-btn" @click="openOrders">
+              查看歷史訂單
             </button>
           </div>
           <div v-else class="paid-banner">
@@ -497,8 +589,8 @@ function simulatePaymentSuccess() {
             <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
               送出統編進行即時額度核准
             </button>
-            <button type="button" class="secondary-btn" @click="openCart">
-              返回採購購物車
+            <button type="button" class="secondary-btn" @click="openOrders">
+              查看歷史訂單
             </button>
           </div>
           <div v-else class="paid-banner">
@@ -532,7 +624,6 @@ function simulatePaymentSuccess() {
       </section>
     </main>
 
-    <!-- 畫面一：01 採購購物車 & 02 企業結帳與發票 -->
     <main v-else class="checkout-container">
       <div v-if="currentStep === 'cart'" class="left-column">
         <section class="card">
@@ -918,7 +1009,8 @@ function simulatePaymentSuccess() {
   gap: 12px;
 }
 
-.brand-group {
+.brand-group,
+.right-header-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -931,18 +1023,8 @@ function simulatePaymentSuccess() {
   font-weight: 800;
   font-size: 12px;
   letter-spacing: 0.6px;
-  padding: 4px 8px;
+  padding: 5px 9px;
   border-radius: 4px;
-  white-space: nowrap;
-}
-
-.env-tag {
-  font-size: 12px;
-  color: #0073e9;
-  background: #eef6ff;
-  border: 1px solid #cce3ff;
-  padding: 2px 8px;
-  border-radius: 999px;
   white-space: nowrap;
 }
 
@@ -950,13 +1032,13 @@ function simulatePaymentSuccess() {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-left: 6px;
+  margin-left: 8px;
 }
 
 .nav-tab {
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  color: #334155;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #475569;
   font-size: 13px;
   font-weight: 600;
   padding: 6px 12px;
@@ -964,17 +1046,76 @@ function simulatePaymentSuccess() {
   cursor: pointer;
 }
 
+.nav-tab:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
 .nav-tab.active {
   background: #eef6ff;
-  border-color: #0073e9;
+  border-color: #bfdbfe;
   color: #0073e9;
   font-weight: 700;
 }
 
 .cart-pill-summary {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   color: #0f3d7a;
+}
+
+.header-sep {
+  color: #cbd5e1;
+}
+
+.guest-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.logged-in-pill {
+  font-size: 12px;
+  font-weight: 700;
+  color: #15803d;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.login-action-btn {
+  background: #0073e9;
+  color: #ffffff;
+  border: 1px solid #0073e9;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.login-action-btn:hover {
+  background: #005bb8;
+}
+
+.account-ghost-btn {
+  background: #ffffff;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.account-ghost-btn:hover {
+  border-color: #94a3b8;
+  color: #0f172a;
 }
 
 .step-indicator {
