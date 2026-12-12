@@ -1,3 +1,20 @@
-
+# Secrets
 .env
-04_backend/.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# SQLite 備援資料庫（由同步排程產生）
+06_backend/data/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+
+# Node
+node_modules/
