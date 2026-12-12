@@ -1,5 +1,16 @@
 <script setup>
 import { ref, computed } from 'vue'
+import CatalogView from './views/CatalogView.vue'
+import {
+  cartItems,
+  cartTotalBoxes,
+  ambientFreeThreshold,
+  formatTWD
+} from './data/mockData'
+
+// 'catalog' (企業採購目錄) | 'checkout-flow' (01 購物車 → 02 結帳 → 03 訂單成立與付款)
+const activeTab = ref('catalog')
+const currentStep = ref('cart')
 
 const buyerInfo = ref({
   companyName: '北風連鎖餐飲股份有限公司',
@@ -7,8 +18,8 @@ const buyerInfo = ref({
   contactName: '林採購',
   phone: '02-2700-8899',
   address: '台北市大安區信義路四段 188 號 7 樓',
-  deliverySlot: 'rocket-fresh',
-  paymentMethod: 'monthly-30',
+  shippingMethod: 'hct-ambient',
+  paymentMethod: 'gateway-card',
   invoiceType: 'triplicate',
   poNumber: 'PO-202612-0042',
   note: '請由貨梯進場，收貨前先致電採購窗口'
@@ -25,56 +36,8 @@ const requiredFields = [
 
 const fieldErrors = ref({})
 const validationSummary = ref('')
-
-const cartItems = ref([
-  {
-    id: 'NW-BEV-01',
-    sku: 'SKU-88412',
-    name: '高地莊園特級阿拉比卡咖啡豆（營業用整箱）',
-    spec: '1kg × 6 包 / 箱 · 現貨充足',
-    unitPrice: 3480,
-    qty: 2,
-    minQty: 1,
-    badge: '火箭速配',
-    selected: true
-  },
-  {
-    id: 'NW-PKG-04',
-    sku: 'SKU-51903',
-    name: '食品級牛皮紙外帶餐盒＋防漏扣蓋組',
-    spec: '500 組 / 箱 · 庫存 48 箱',
-    unitPrice: 1290,
-    qty: 5,
-    minQty: 1,
-    badge: '量販優惠',
-    selected: true
-  },
-  {
-    id: 'NW-CLN-09',
-    sku: 'SKU-30277',
-    name: '商用廚房去油汙濃縮清潔劑（補充桶裝）',
-    spec: '4L × 4 桶 / 箱 · 庫存 19 箱',
-    unitPrice: 1850,
-    qty: 1,
-    minQty: 1,
-    badge: '企業常購',
-    selected: true
-  },
-  {
-    id: 'NW-DRY-12',
-    sku: 'SKU-77410',
-    name: '義大利杜蘭小麥筆管麵（餐飲業務用袋）',
-    spec: '5kg × 4 包 / 箱 · 庫存 63 箱',
-    unitPrice: 1620,
-    qty: 2,
-    minQty: 1,
-    badge: '火箭速配',
-    selected: false
-  }
-])
-
-const submittedOrder = ref(null)
-const freeShippingThreshold = 15000
+const createdOrder = ref(null)
+const copiedAccount = ref(false)
 
 const selectedItems = computed(() => cartItems.value.filter((item) => item.selected))
 
@@ -91,16 +54,111 @@ const totalBoxes = computed(() =>
   selectedItems.value.reduce((sum, item) => sum + item.qty, 0)
 )
 
+const coldBoxes = computed(() =>
+  selectedItems.value
+    .filter((item) => item.tempZone !== 'ambient')
+    .reduce((sum, item) => sum + item.qty, 0)
+)
+
+const coldSubtotal = computed(() =>
+  selectedItems.value
+    .filter((item) => item.tempZone !== 'ambient')
+    .reduce((sum, item) => sum + item.unitPrice * item.qty, 0)
+)
+
 const subtotalBeforeTax = computed(() =>
   selectedItems.value.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)
 )
 
 const bulkDiscount = computed(() => (totalBoxes.value >= 10 ? 800 : 0))
 
-const shippingFee = computed(() => {
-  if (selectedItems.value.length === 0) return 0
-  return subtotalBeforeTax.value >= freeShippingThreshold ? 0 : 600
+const shippingOptions = computed(() => {
+  const boxes = totalBoxes.value
+  const sub = subtotalBeforeTax.value
+  const cBoxes = coldBoxes.value
+  const cSub = coldSubtotal.value
+
+  const hctFee =
+    boxes === 0 ? 0 : sub >= 15000 ? 0 : 130 + Math.max(0, boxes - 1) * 90
+
+  const expressFee = boxes === 0 ? 0 : sub >= 20000 ? 0 : 600
+
+  const billableColdBoxes = cBoxes > 0 ? cBoxes : boxes
+  const billableColdSub = cBoxes > 0 ? cSub : sub
+  const coldFee =
+    boxes === 0 ? 0 : billableColdSub >= 25000 ? 0 : billableColdBoxes * 225
+
+  return [
+    {
+      id: 'hct-ambient',
+      title: '常溫企業貨運（新竹物流）',
+      desc: '適用常溫乾貨與包材；未稅滿 NT$ 15,000 免運，未滿首箱 NT$ 130、續箱 NT$ 90 / 箱',
+      fee: hctFee,
+      formulaNote:
+        boxes === 0
+          ? '未選取商品'
+          : hctFee === 0
+            ? '已達 NT$ 15,000 免運門檻'
+            : `首箱 $130 + 續箱 ${Math.max(0, boxes - 1)} × $90`
+    },
+    {
+      id: 'dedicated-van',
+      title: '企業專車配送（急單路線）',
+      desc: '16:00 前下單隔日送達門市／倉庫；未稅滿 NT$ 20,000 免運，未滿統一專車費 NT$ 600',
+      fee: expressFee,
+      formulaNote:
+        boxes === 0
+          ? '未選取商品'
+          : expressFee === 0
+            ? '已達 NT$ 20,000 專車免運'
+            : '單趟路線專車費（不限箱數）'
+    },
+    {
+      id: 'cold-chain',
+      title: '低溫冷鏈貨運（冷藏 0–7°C / 冷凍 -18°C）',
+      desc: '控溫專車不與常溫混箱（單箱限 120 cm / 20 kg 內）；低溫未稅滿 NT$ 25,000 免運，未滿每箱 NT$ 225',
+      fee: coldFee,
+      formulaNote:
+        boxes === 0
+          ? '未選取商品'
+          : coldFee === 0
+            ? '已達 NT$ 25,000 冷鏈免運'
+            : `${billableColdBoxes} 箱 × NT$ 225`
+    }
+  ]
 })
+
+const paymentOptions = [
+  {
+    id: 'gateway-card',
+    title: '第三方商務金流收銀台（企業商務信用卡 / 網路轉帳）',
+    desc: '採購單成立後導向合作商務金流加密收銀台付款，本系統不留存卡號，付款成功後自動回寫訂單狀態'
+  },
+  {
+    id: 'virtual-account',
+    title: '企業網銀 / ATM 專屬虛擬帳號匯款',
+    desc: '訂單成立後配發一組專屬虛擬帳號，由公司財務依統一編號與 PO 單號轉帳，入帳後自動對帳出貨'
+  },
+  {
+    id: 'b2b-bnpl',
+    title: 'B2B 企業先買後付（第三方金流即時核額・30 天付款）',
+    desc: '送出訂單後由合作金流依統一編號即時審核額度，無須事先簽訂紙本合約即可於發票日後 30 天付款'
+  }
+]
+
+const activeShippingOption = computed(
+  () =>
+    shippingOptions.value.find((opt) => opt.id === buyerInfo.value.shippingMethod) ||
+    shippingOptions.value[0]
+)
+
+const activePaymentOption = computed(
+  () =>
+    paymentOptions.find((opt) => opt.id === buyerInfo.value.paymentMethod) ||
+    paymentOptions[0]
+)
+
+const shippingFee = computed(() => activeShippingOption.value.fee)
 
 const taxAmount = computed(() =>
   Math.round(Math.max(0, subtotalBeforeTax.value - bulkDiscount.value) * 0.05)
@@ -114,12 +172,36 @@ const grandTotal = computed(
 )
 
 const freeShippingProgress = computed(() =>
-  Math.min(100, Math.round((subtotalBeforeTax.value / freeShippingThreshold) * 100))
+  Math.min(100, Math.round((subtotalBeforeTax.value / ambientFreeThreshold) * 100))
 )
 
 const remainingForFreeShipping = computed(() =>
-  Math.max(0, freeShippingThreshold - subtotalBeforeTax.value)
+  Math.max(0, ambientFreeThreshold - subtotalBeforeTax.value)
 )
+
+function openCatalog() {
+  activeTab.value = 'catalog'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function openCart() {
+  fieldErrors.value = {}
+  validationSummary.value = ''
+  copiedAccount.value = false
+  activeTab.value = 'checkout-flow'
+  currentStep.value = 'cart'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function goToCheckout() {
+  if (selectedItems.value.length === 0) return
+  if (coldBoxes.value > 0 && buyerInfo.value.shippingMethod === 'hct-ambient') {
+    buyerInfo.value.shippingMethod = 'cold-chain'
+  }
+  activeTab.value = 'checkout-flow'
+  currentStep.value = 'checkout'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
 
 function clearFieldError(key) {
   if (fieldErrors.value[key]) {
@@ -174,25 +256,52 @@ function removeItem(id) {
   cartItems.value = cartItems.value.filter((item) => item.id !== id)
 }
 
-function formatTWD(amount) {
-  return `NT$ ${amount.toLocaleString('zh-TW')}`
-}
-
 function submitB2BOrder() {
   if (selectedItems.value.length === 0) return
   if (!validateBuyerInfo()) return
 
-  submittedOrder.value = {
-    orderNo: `B2B-${Date.now().toString().slice(-8)}`,
+  const suffix = Date.now().toString().slice(-8)
+  copiedAccount.value = false
+  createdOrder.value = {
+    orderNo: `NW-${suffix}`,
+    status: 'PENDING_PAYMENT',
     submittedAt: new Date().toLocaleString('zh-TW'),
+    paidAt: null,
     companyName: buyerInfo.value.companyName.trim(),
     taxId: buyerInfo.value.taxId.trim(),
+    contactName: buyerInfo.value.contactName.trim(),
+    phone: buyerInfo.value.phone.trim(),
+    address: buyerInfo.value.address.trim(),
     poNumber: buyerInfo.value.poNumber.trim(),
-    itemCount: selectedItems.value.length,
+    shippingTitle: activeShippingOption.value.title,
+    shippingFee: shippingFee.value,
+    paymentMethodId: buyerInfo.value.paymentMethod,
+    paymentTitle: activePaymentOption.value.title,
+    virtualAccount: `808-9527-${suffix}`,
+    bnplCreditLimit: 'NT$ 300,000（即時核准額度）',
+    gatewayTradeNo: `GW${suffix}88`,
+    items: selectedItems.value.map((i) => ({ ...i })),
     totalBoxes: totalBoxes.value,
-    grandTotal: grandTotal.value,
-    paymentMethod: buyerInfo.value.paymentMethod
+    grandTotal: grandTotal.value
   }
+
+  currentStep.value = 'confirmed'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+async function copyVirtualAccount(acc) {
+  try {
+    await navigator.clipboard.writeText(acc)
+    copiedAccount.value = true
+  } catch {
+    copiedAccount.value = true
+  }
+}
+
+function simulatePaymentSuccess() {
+  if (!createdOrder.value) return
+  createdOrder.value.status = 'PAID_READY_TO_SHIP'
+  createdOrder.value.paidAt = new Date().toLocaleString('zh-TW')
 }
 </script>
 
@@ -201,33 +310,68 @@ function submitB2BOrder() {
     <header class="top-bar">
       <div class="top-bar-inner">
         <div class="brand-group">
-          <span class="brand-badge">ROCKET B2B</span>
-          <h1 class="brand-title">企業快速採購結帳中心</h1>
-          <span class="env-tag">Northwind 供應鏈專區</span>
+          <span class="brand-badge">NORTHWIND B2B</span>
+          <span class="env-tag">Northwind 企業採購</span>
+          <nav class="main-nav">
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ active: activeTab === 'catalog' }"
+              @click="openCatalog"
+            >
+              採購目錄
+            </button>
+            <button
+              type="button"
+              class="nav-tab"
+              :class="{ active: activeTab === 'checkout-flow' }"
+              @click="openCart"
+            >
+              採購購物車（{{ cartItems.length }}）
+            </button>
+          </nav>
         </div>
-        <div class="step-indicator">
-          <span class="step done">01 採購清單</span>
+
+        <div v-if="activeTab === 'checkout-flow'" class="step-indicator">
+          <button
+            type="button"
+            class="step-btn"
+            :class="{ active: currentStep === 'cart', done: currentStep !== 'cart' }"
+            @click="openCart"
+          >
+            01 採購購物車（{{ cartItems.length }}）
+          </button>
           <span class="step-divider">›</span>
-          <span class="step active">02 企業結帳與發票</span>
+          <span
+            class="step"
+            :class="{ active: currentStep === 'checkout', done: currentStep === 'confirmed' }"
+          >
+            02 企業結帳與發票
+          </span>
           <span class="step-divider">›</span>
-          <span class="step">03 訂單成立</span>
+          <span class="step" :class="{ active: currentStep === 'confirmed' }">
+            03 訂單成立與付款
+          </span>
+        </div>
+        <div v-else class="cart-pill-summary">
+          購物車共 {{ cartItems.length }} 項 / {{ cartTotalBoxes }} 箱
         </div>
       </div>
     </header>
 
-    <section class="promo-banner">
+    <section v-if="!(activeTab === 'checkout-flow' && currentStep === 'confirmed')" class="promo-banner">
       <div class="promo-inner">
         <div class="promo-text">
-          <strong class="promo-highlight">火箭企業配送</strong>
+          <strong class="promo-highlight">Northwind 商業貨運</strong>
           <span v-if="remainingForFreeShipping > 0">
-            再採購 <strong>{{ formatTWD(remainingForFreeShipping) }}</strong> 享企業免運（滿 {{ formatTWD(freeShippingThreshold) }} 免運）
+            常溫再採購 <strong>{{ formatTWD(remainingForFreeShipping) }}</strong> 享常溫免運（滿 {{ formatTWD(ambientFreeThreshold) }}）
           </span>
           <span v-else class="success-text">
-            ✓ 已達企業免運門檻（{{ formatTWD(freeShippingThreshold) }}）
+            ✓ 已達常溫商業貨運免運門檻（{{ formatTWD(ambientFreeThreshold) }}）
           </span>
           <span class="sep">|</span>
           <span v-if="totalBoxes < 10">
-            選購滿 <strong>10 箱</strong> 現折 <strong>NT$ 800</strong>（目前 {{ totalBoxes }} 箱）
+            全單滿 <strong>10 箱</strong> 享量販折抵 <strong>NT$ 800</strong>（目前 {{ totalBoxes }} 箱）
           </span>
           <span v-else class="success-text">
             ✓ 已享滿 10 箱量販折抵 NT$ 800（目前 {{ totalBoxes }} 箱）
@@ -239,53 +383,169 @@ function submitB2BOrder() {
       </div>
     </section>
 
-    <div v-if="submittedOrder" class="order-modal-backdrop" @click.self="submittedOrder = null">
-      <div class="order-modal">
-        <div class="modal-header">
-          <span class="modal-tag">採購單已建立</span>
-          <button class="close-btn" @click="submittedOrder = null">✕</button>
-        </div>
-        <h2>企業訂單送出成功</h2>
-        <p class="modal-sub">已將採購需求送交供應商審核與倉儲備貨。</p>
-        <div class="receipt-box">
-          <div class="receipt-row">
-            <span>訂單編號</span>
-            <strong>{{ submittedOrder.orderNo }}</strong>
-          </div>
-          <div class="receipt-row">
-            <span>採購企業</span>
-            <strong>{{ submittedOrder.companyName }}（{{ submittedOrder.taxId }}）</strong>
-          </div>
-          <div class="receipt-row">
-            <span>內部採購單號</span>
-            <strong>{{ submittedOrder.poNumber || '未填寫' }}</strong>
-          </div>
-          <div class="receipt-row">
-            <span>品項 / 箱數</span>
-            <strong>{{ submittedOrder.itemCount }} 項 / 共 {{ submittedOrder.totalBoxes }} 箱</strong>
-          </div>
-          <div class="receipt-row total">
-            <span>含稅應付總額</span>
-            <strong>{{ formatTWD(submittedOrder.grandTotal) }}</strong>
-          </div>
-        </div>
-        <button class="primary-btn full" @click="submittedOrder = null">繼續檢視結帳頁</button>
-      </div>
-    </div>
+    <!-- 畫面二：企業採購目錄頁 -->
+    <CatalogView v-if="activeTab === 'catalog'" @go-cart="openCart" />
 
-    <main class="checkout-container">
-      <div class="left-column">
+    <!-- 畫面一：03 訂單成立與付款 -->
+    <main v-else-if="currentStep === 'confirmed' && createdOrder" class="confirmed-container">
+      <section class="card status-hero-card">
+        <div class="status-top">
+          <span
+            class="order-status-pill"
+            :class="createdOrder.status === 'PENDING_PAYMENT' ? 'pill-pending' : 'pill-paid'"
+          >
+            {{
+              createdOrder.status === 'PENDING_PAYMENT'
+                ? '待付款（等待第三方金流回傳）'
+                : '已付款／待出貨'
+            }}
+          </span>
+          <span class="order-time">成立時間：{{ createdOrder.submittedAt }}</span>
+        </div>
+
+        <h2 class="confirmed-heading">
+          {{
+            createdOrder.status === 'PENDING_PAYMENT'
+              ? `採購單 ${createdOrder.orderNo} 已成立，請完成對應之企業付款流程`
+              : `已確認付款入帳，採購單 ${createdOrder.orderNo} 進入「已付款／待出貨」`
+          }}
+        </h2>
+        <p class="confirmed-sub">
+          {{
+            createdOrder.status === 'PENDING_PAYMENT'
+              ? '系統已建立正式採購單並保留庫存，請依您選擇的支付方式完成付款或額度核准，金流回傳後將自動更新為「已付款／待出貨」。'
+              : `核銷時間：${createdOrder.paidAt}（金流序號：${createdOrder.gatewayTradeNo}），電子發票將於出貨後開立。`
+          }}
+        </p>
+
+        <div v-if="createdOrder.paymentMethodId === 'gateway-card'" class="gateway-box">
+          <div class="gateway-header">
+            <div>
+              <div class="gateway-label">第三方商務金流收銀台（信用卡／網路轉帳）</div>
+              <div class="gateway-title">外部加密金流結帳視窗</div>
+            </div>
+            <div class="gateway-amount">
+              <span>應付含稅總額</span>
+              <strong>{{ formatTWD(createdOrder.grandTotal) }}</strong>
+            </div>
+          </div>
+          <p class="mode-note">
+            將帶入訂單編號 <strong>{{ createdOrder.orderNo }}</strong> 與統編 <strong>{{ createdOrder.taxId }}</strong> 跳轉至第三方商務收銀台完成刷卡或網銀轉帳。
+          </p>
+          <div v-if="createdOrder.status === 'PENDING_PAYMENT'" class="gateway-actions">
+            <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
+              前往第三方金流付款（{{ formatTWD(createdOrder.grandTotal) }}）
+            </button>
+            <button type="button" class="secondary-btn" @click="openCart">
+              返回採購購物車
+            </button>
+          </div>
+          <div v-else class="paid-banner">
+            ✓ 第三方商務金流已回傳付款成功，訂單狀態已更新為「已付款／待出貨」。
+          </div>
+        </div>
+
+        <div v-else-if="createdOrder.paymentMethodId === 'virtual-account'" class="gateway-box">
+          <div class="gateway-header">
+            <div>
+              <div class="gateway-label">企業專屬虛擬帳號匯款單</div>
+              <div class="gateway-title">請由公司網銀或 ATM 轉帳至專屬帳號</div>
+            </div>
+            <div class="gateway-amount">
+              <span>應匯含稅金額</span>
+              <strong>{{ formatTWD(createdOrder.grandTotal) }}</strong>
+            </div>
+          </div>
+          <div class="va-info">
+            <div>收款銀行代號與戶名：<strong>808 合作銀行・Northwind 企業代收專戶</strong></div>
+            <div>專屬虛擬帳號：<strong class="mono-acc">{{ createdOrder.virtualAccount }}</strong></div>
+            <div>對帳識別資訊：統編 <strong>{{ createdOrder.taxId }}</strong> ／ PO 單號 <strong>{{ createdOrder.poNumber || '無' }}</strong></div>
+          </div>
+          <div v-if="createdOrder.status === 'PENDING_PAYMENT'" class="gateway-actions">
+            <button type="button" class="secondary-btn" @click="copyVirtualAccount(createdOrder.virtualAccount)">
+              {{ copiedAccount ? '✓ 已複製虛擬帳號' : '複製專屬虛擬帳號' }}
+            </button>
+            <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
+              模擬銀行入帳回傳（更新為已付款）
+            </button>
+            <button type="button" class="secondary-btn" @click="openCart">
+              返回採購購物車
+            </button>
+          </div>
+          <div v-else class="paid-banner">
+            ✓ 已收到專屬虛擬帳號入帳通知，訂單狀態已更新為「已付款／待出貨」。
+          </div>
+        </div>
+
+        <div v-else class="gateway-box">
+          <div class="gateway-header">
+            <div>
+              <div class="gateway-label">B2B 企業先買後付（30 天帳期・免事前紙本合約）</div>
+              <div class="gateway-title">第三方商業信用即時核額</div>
+            </div>
+            <div class="gateway-amount">
+              <span>本次帳期核銷金額</span>
+              <strong>{{ formatTWD(createdOrder.grandTotal) }}</strong>
+            </div>
+          </div>
+          <div class="va-info">
+            <div>審核企業統編：<strong>{{ createdOrder.taxId }}</strong>（{{ createdOrder.companyName }}）</div>
+            <div>合作金流額度狀態：<strong>{{ createdOrder.bnplCreditLimit }}</strong></div>
+            <div>付款期限：依開立發票日起算 <strong>30 天內</strong>由第三方帳單請款</div>
+          </div>
+          <div v-if="createdOrder.status === 'PENDING_PAYMENT'" class="gateway-actions">
+            <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
+              送出統編進行即時額度核准
+            </button>
+            <button type="button" class="secondary-btn" @click="openCart">
+              返回採購購物車
+            </button>
+          </div>
+          <div v-else class="paid-banner">
+            ✓ 第三方金流已完成統編額度核准（30 天帳期生效），訂單狀態已更新為「已付款／待出貨」。
+          </div>
+        </div>
+
+        <div class="confirmed-grid">
+          <div class="info-block">
+            <h3>買受人與發票資訊</h3>
+            <p>公司名稱：{{ createdOrder.companyName }}</p>
+            <p>統一編號：{{ createdOrder.taxId }}</p>
+            <p>內部採購單號（PO）：{{ createdOrder.poNumber || '未填寫' }}</p>
+          </div>
+          <div class="info-block">
+            <h3>商業貨運與收貨窗口</h3>
+            <p>寄送方式：{{ createdOrder.shippingTitle }}</p>
+            <p>收貨人：{{ createdOrder.contactName }}（{{ createdOrder.phone }}）</p>
+            <p>收貨地址：{{ createdOrder.address }}</p>
+          </div>
+        </div>
+
+        <div class="confirmed-items">
+          <h3>採購商品明細（{{ createdOrder.items.length }} 項 / 共 {{ createdOrder.totalBoxes }} 箱）</h3>
+          <div v-for="item in createdOrder.items" :key="item.id" class="confirmed-item-row">
+            <span>[{{ item.tempLabel }}] {{ item.name }}</span>
+            <span>{{ item.qty }} 箱 × {{ formatTWD(item.unitPrice) }}</span>
+            <strong>{{ formatTWD(item.unitPrice * item.qty) }}</strong>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 畫面一：01 採購購物車 & 02 企業結帳與發票 -->
+    <main v-else class="checkout-container">
+      <div v-if="currentStep === 'cart'" class="left-column">
         <section class="card">
           <div class="card-header">
             <label class="checkbox-label">
               <input type="checkbox" v-model="allSelected" class="item-check" />
               <span>全選採購商品（已選 {{ selectedItems.length }} / {{ cartItems.length }} 項）</span>
             </label>
-            <span class="box-summary">合計 {{ totalBoxes }} 箱</span>
+            <span class="box-summary">已選合計 {{ totalBoxes }} 箱（含低溫 {{ coldBoxes }} 箱）</span>
           </div>
 
           <div v-if="cartItems.length === 0" class="empty-cart">
-            目前沒有採購商品，請重新加入商品。
+            目前購物車內沒有採購商品，請前往「採購目錄」挑選整箱商品。
           </div>
 
           <div v-else class="item-list">
@@ -303,7 +563,13 @@ function submitB2BOrder() {
 
               <div class="item-info">
                 <div class="item-badges">
-                  <span class="badge-rocket">{{ item.badge }}</span>
+                  <span
+                    class="badge-temp"
+                    :class="item.tempZone === 'ambient' ? 'temp-ambient' : 'temp-cold'"
+                  >
+                    {{ item.tempLabel }}
+                  </span>
+                  <span class="badge-delivery">{{ item.badge }}</span>
                   <span class="sku-code">{{ item.sku }}</span>
                 </div>
                 <h3 class="item-name">{{ item.name }}</h3>
@@ -329,6 +595,47 @@ function submitB2BOrder() {
                   <div class="unit-price">{{ formatTWD(item.unitPrice) }} / 箱</div>
                   <button type="button" class="remove-link" @click="removeItem(item.id)">移除</button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div v-else class="left-column">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="section-title">確認採購商品明細（{{ selectedItems.length }} 項 / {{ totalBoxes }} 箱）</h2>
+              <p class="sub-hint">品項與箱數已鎖定，如需變更請返回購物車調整</p>
+            </div>
+            <button type="button" class="back-link-btn" @click="openCart">
+              ← 返回修改購物車
+            </button>
+          </div>
+
+          <div class="readonly-list">
+            <div v-for="item in selectedItems" :key="item.id" class="readonly-row">
+              <div class="item-thumb small">
+                <span>{{ item.sku }}</span>
+              </div>
+              <div class="item-info">
+                <div class="item-badges">
+                  <span
+                    class="badge-temp"
+                    :class="item.tempZone === 'ambient' ? 'temp-ambient' : 'temp-cold'"
+                  >
+                    {{ item.tempLabel }}
+                  </span>
+                  <span class="badge-delivery">{{ item.badge }}</span>
+                  <span class="sku-code">{{ item.sku }}</span>
+                </div>
+                <h3 class="item-name">{{ item.name }}</h3>
+                <p class="item-spec">{{ item.spec }}</p>
+              </div>
+              <div class="readonly-qty">{{ item.qty }} 箱</div>
+              <div class="price-col">
+                <div class="line-total">{{ formatTWD(item.unitPrice * item.qty) }}</div>
+                <div class="unit-price">{{ formatTWD(item.unitPrice) }} / 箱</div>
               </div>
             </div>
           </div>
@@ -431,48 +738,56 @@ function submitB2BOrder() {
         </section>
 
         <section class="card">
-          <h2 class="section-title">配送時效與企業付款方式</h2>
+          <div class="section-header-row">
+            <h2 class="section-title">寄送方式（商業貨運與溫層配送）</h2>
+            <span class="shipping-summary-pill">
+              目前共 {{ totalBoxes }} 箱（含低溫 {{ coldBoxes }} 箱）
+            </span>
+          </div>
+
+          <div v-if="coldBoxes > 0 && buyerInfo.shippingMethod !== 'cold-chain'" class="cold-warning">
+            提醒：本次採購包含 <strong>{{ coldBoxes }} 箱</strong>冷藏／冷凍商品，依冷鏈規範建議選用「低溫冷鏈貨運」以維持溫層控管。
+          </div>
 
           <div class="option-group">
-            <label class="option-card" :class="{ active: buyerInfo.deliverySlot === 'rocket-fresh' }">
-              <input type="radio" value="rocket-fresh" v-model="buyerInfo.deliverySlot" />
-              <div>
-                <div class="option-title">火箭速配・隔日企業送達</div>
-                <div class="option-desc">下午 16:00 前下單，最快隔日送達指定門市或倉庫</div>
+            <label
+              v-for="opt in shippingOptions"
+              :key="opt.id"
+              class="option-card"
+              :class="{ active: buyerInfo.shippingMethod === opt.id }"
+            >
+              <input type="radio" :value="opt.id" v-model="buyerInfo.shippingMethod" />
+              <div class="option-main">
+                <div class="option-title">{{ opt.title }}</div>
+                <div class="option-desc">{{ opt.desc }}</div>
+                <div class="formula-tag">{{ opt.formulaNote }}</div>
               </div>
-            </label>
-
-            <label class="option-card" :class="{ active: buyerInfo.deliverySlot === 'scheduled' }">
-              <input type="radio" value="scheduled" v-model="buyerInfo.deliverySlot" />
-              <div>
-                <div class="option-title">指定企業倉儲時段進場</div>
-                <div class="option-desc">適合大宗箱數，可配合貨梯與驗收窗口時段</div>
+              <div class="shipping-fee-col">
+                <span class="fee-amount" :class="{ free: opt.fee === 0 }">
+                  {{ opt.fee === 0 ? '免運費' : formatTWD(opt.fee) }}
+                </span>
               </div>
             </label>
           </div>
+        </section>
 
-          <div class="option-group mt-12">
-            <label class="option-card" :class="{ active: buyerInfo.paymentMethod === 'monthly-30' }">
-              <input type="radio" value="monthly-30" v-model="buyerInfo.paymentMethod" />
-              <div>
-                <div class="option-title">企業月結 30 天（已核准額度）</div>
-                <div class="option-desc">依對帳單週期統一請款，免每次逐筆刷卡</div>
-              </div>
-            </label>
+        <section class="card">
+          <div class="section-header-row">
+            <h2 class="section-title">支付管道（送出採購單後進入對應付款流程）</h2>
+            <span class="req-legend">委託第三方商務金流託管處理</span>
+          </div>
 
-            <label class="option-card" :class="{ active: buyerInfo.paymentMethod === 'bank-transfer' }">
-              <input type="radio" value="bank-transfer" v-model="buyerInfo.paymentMethod" />
-              <div>
-                <div class="option-title">企業網銀 / 臨櫃匯款</div>
-                <div class="option-desc">核對統編與匯款帳號後安排出貨</div>
-              </div>
-            </label>
-
-            <label class="option-card" :class="{ active: buyerInfo.paymentMethod === 'corporate-card' }">
-              <input type="radio" value="corporate-card" v-model="buyerInfo.paymentMethod" />
-              <div>
-                <div class="option-title">企業商務信用卡</div>
-                <div class="option-desc">支援 Visa / MasterCard 企業卡一次付清</div>
+          <div class="option-group">
+            <label
+              v-for="pay in paymentOptions"
+              :key="pay.id"
+              class="option-card"
+              :class="{ active: buyerInfo.paymentMethod === pay.id }"
+            >
+              <input type="radio" :value="pay.id" v-model="buyerInfo.paymentMethod" />
+              <div class="option-main">
+                <div class="option-title">{{ pay.title }}</div>
+                <div class="option-desc">{{ pay.desc }}</div>
               </div>
             </label>
           </div>
@@ -481,7 +796,9 @@ function submitB2BOrder() {
 
       <aside class="right-column">
         <div class="summary-card">
-          <h2 class="summary-title">結帳金額明細</h2>
+          <h2 class="summary-title">
+            {{ currentStep === 'cart' ? '採購試算摘要' : '結帳金額明細' }}
+          </h2>
 
           <div class="summary-row">
             <span>選取商品（{{ selectedItems.length }} 項 / {{ totalBoxes }} 箱）</span>
@@ -496,7 +813,7 @@ function submitB2BOrder() {
           </div>
 
           <div class="summary-row">
-            <span>企業物流運費</span>
+            <span>{{ activeShippingOption.title.split('（')[0] }}運費</span>
             <span :class="{ free: shippingFee === 0 && selectedItems.length > 0 }">
               {{ shippingFee === 0 && selectedItems.length > 0 ? '免運費' : formatTWD(shippingFee) }}
             </span>
@@ -514,22 +831,42 @@ function submitB2BOrder() {
             <strong class="grand-total">{{ formatTWD(grandTotal) }}</strong>
           </div>
 
-          <div class="invoice-preview">
-            <div>買受人：{{ buyerInfo.companyName || '—' }}</div>
-            <div>統編：{{ buyerInfo.taxId || '—' }}</div>
+          <div v-if="currentStep === 'checkout'" class="invoice-preview">
+            <div>買受人：{{ buyerInfo.companyName || '—' }}（{{ buyerInfo.taxId || '—' }}）</div>
+            <div>配送：{{ activeShippingOption.title }}</div>
+            <div>金流：{{ activePaymentOption.title }}</div>
           </div>
 
           <button
+            v-if="currentStep === 'cart'"
             type="button"
-            class="primary-btn full checkout-btn"
+            class="primary-btn full"
             :disabled="selectedItems.length === 0"
-            @click="submitB2BOrder"
+            @click="goToCheckout"
           >
-            確認送出企業採購單（{{ formatTWD(grandTotal) }}）
+            前往企業結帳（{{ selectedItems.length }} 項）
           </button>
 
+          <template v-else>
+            <button
+              type="button"
+              class="primary-btn full checkout-btn"
+              :disabled="selectedItems.length === 0"
+              @click="submitB2BOrder"
+            >
+              成立採購單並前往付款（{{ formatTWD(grandTotal) }}）
+            </button>
+            <button type="button" class="secondary-btn full mt-8" @click="openCart">
+              返回修改購物車
+            </button>
+          </template>
+
           <p class="disclaimer">
-            送出即表示同意 B2B 企業採購條款與 Northwind 庫存驗收規範。
+            {{
+              currentStep === 'cart'
+                ? '下一步將填寫企業收貨地址、統一編號、寄送與金流管道。'
+                : '送出後將成立「待付款」採購單，並依所選金流管道進入付款步驟。'
+            }}
           </p>
         </div>
       </aside>
@@ -573,7 +910,7 @@ function submitB2BOrder() {
 .top-bar-inner {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 14px 24px;
+  padding: 12px 24px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -589,20 +926,13 @@ function submitB2BOrder() {
 }
 
 .brand-badge {
-  background: #e31837;
+  background: #0f3d7a;
   color: #fff;
   font-weight: 800;
   font-size: 12px;
   letter-spacing: 0.6px;
   padding: 4px 8px;
   border-radius: 4px;
-  white-space: nowrap;
-}
-
-.brand-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
   white-space: nowrap;
 }
 
@@ -616,6 +946,37 @@ function submitB2BOrder() {
   white-space: nowrap;
 }
 
+.main-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.nav-tab {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.nav-tab.active {
+  background: #eef6ff;
+  border-color: #0073e9;
+  color: #0073e9;
+  font-weight: 700;
+}
+
+.cart-pill-summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f3d7a;
+}
+
 .step-indicator {
   display: flex;
   align-items: center;
@@ -626,12 +987,23 @@ function submitB2BOrder() {
   white-space: nowrap;
 }
 
-.step.active {
+.step-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  color: #6b7685;
+  cursor: pointer;
+}
+
+.step.active,
+.step-btn.active {
   color: #0073e9;
   font-weight: 700;
 }
 
-.step.done {
+.step.done,
+.step-btn.done {
   color: #16a34a;
   font-weight: 600;
 }
@@ -661,7 +1033,7 @@ function submitB2BOrder() {
 }
 
 .promo-highlight {
-  color: #e31837;
+  color: #0f3d7a;
 }
 
 .success-text {
@@ -684,7 +1056,7 @@ function submitB2BOrder() {
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #0073e9, #e31837);
+  background: linear-gradient(90deg, #0073e9, #0f3d7a);
   transition: width 0.25s ease;
 }
 
@@ -696,6 +1068,12 @@ function submitB2BOrder() {
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 20px;
   align-items: start;
+}
+
+.confirmed-container {
+  max-width: 920px;
+  margin: 24px auto 0;
+  padding: 0 24px;
 }
 
 .left-column {
@@ -712,6 +1090,177 @@ function submitB2BOrder() {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
+.status-hero-card {
+  padding: 28px;
+}
+
+.status-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.order-status-pill {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.pill-pending {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+}
+
+.pill-paid {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.order-time {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.confirmed-heading {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.confirmed-sub {
+  margin: 0 0 20px;
+  font-size: 14px;
+  color: #475569;
+  line-height: 1.6;
+}
+
+.gateway-box {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 18px;
+  margin-bottom: 20px;
+}
+
+.gateway-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.gateway-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.gateway-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 2px;
+}
+
+.mode-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.55;
+}
+
+.gateway-amount {
+  text-align: right;
+}
+
+.gateway-amount span {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.gateway-amount strong {
+  font-size: 20px;
+  color: #e31837;
+}
+
+.va-info {
+  margin-top: 12px;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px dashed #94a3b8;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: #334155;
+}
+
+.mono-acc {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14px;
+  color: #0f3d7a;
+}
+
+.gateway-actions {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.paid-banner {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.confirmed-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.info-block {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.info-block h3,
+.confirmed-items h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f3d7a;
+}
+
+.info-block p {
+  margin: 4px 0;
+  font-size: 13px;
+  color: #334155;
+}
+
+.confirmed-item-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 13px;
+}
+
 .card-header {
   display: flex;
   justify-content: space-between;
@@ -719,6 +1268,29 @@ function submitB2BOrder() {
   gap: 12px;
   padding-bottom: 14px;
   border-bottom: 1px solid #edf0f5;
+}
+
+.sub-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.back-link-btn {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.back-link-btn:hover {
+  border-color: #0073e9;
+  color: #0073e9;
 }
 
 .checkbox-label {
@@ -737,7 +1309,8 @@ function submitB2BOrder() {
   white-space: nowrap;
 }
 
-.item-list {
+.item-list,
+.readonly-list {
   display: flex;
   flex-direction: column;
 }
@@ -751,7 +1324,17 @@ function submitB2BOrder() {
   border-bottom: 1px solid #f1f5f9;
 }
 
-.item-row:last-child {
+.readonly-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto auto;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.item-row:last-child,
+.readonly-row:last-child {
   border-bottom: none;
 }
 
@@ -783,6 +1366,11 @@ function submitB2BOrder() {
   padding: 4px;
 }
 
+.item-thumb.small {
+  width: 64px;
+  height: 64px;
+}
+
 .item-info {
   min-width: 0;
 }
@@ -791,11 +1379,29 @@ function submitB2BOrder() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 6px;
 }
 
-.badge-rocket {
+.badge-temp {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.temp-ambient {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.temp-cold {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.badge-delivery {
   background: #0073e9;
   color: #fff;
   font-size: 11px;
@@ -824,6 +1430,16 @@ function submitB2BOrder() {
   font-size: 13px;
   color: #64748b;
   line-height: 1.4;
+}
+
+.readonly-qty {
+  font-size: 14px;
+  font-weight: 700;
+  color: #334155;
+  background: #f1f5f9;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
 }
 
 .item-actions {
@@ -911,6 +1527,26 @@ function submitB2BOrder() {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
+}
+
+.shipping-summary-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f3d7a;
+  background: #eef6ff;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.cold-warning {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 12px;
+  line-height: 1.5;
 }
 
 .req-legend {
@@ -1001,15 +1637,15 @@ function submitB2BOrder() {
   gap: 10px;
 }
 
-.mt-12 {
-  margin-top: 12px;
+.mt-8 {
+  margin-top: 8px;
 }
 
 .option-card {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 13px 14px;
   border: 1px solid #dbe2ea;
   border-radius: 8px;
   cursor: pointer;
@@ -1021,6 +1657,11 @@ function submitB2BOrder() {
   background: #f4f9ff;
 }
 
+.option-main {
+  flex: 1;
+  min-width: 0;
+}
+
 .option-title {
   font-size: 14px;
   font-weight: 700;
@@ -1029,7 +1670,39 @@ function submitB2BOrder() {
 .option-desc {
   font-size: 12px;
   color: #64748b;
-  margin-top: 2px;
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+.formula-tag {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f3d7a;
+  background: #e2e8f0;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.option-card.active .formula-tag {
+  background: #dbeafe;
+}
+
+.shipping-fee-col {
+  text-align: right;
+  white-space: nowrap;
+  padding-left: 8px;
+}
+
+.fee-amount {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.fee-amount.free {
+  color: #15803d;
 }
 
 .right-column {
@@ -1104,7 +1777,7 @@ function submitB2BOrder() {
   font-size: 12px;
   color: #475569;
   margin-bottom: 14px;
-  line-height: 1.6;
+  line-height: 1.65;
   word-break: break-all;
 }
 
@@ -1136,6 +1809,22 @@ function submitB2BOrder() {
   background: #c4122d;
 }
 
+.secondary-btn {
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondary-btn:hover {
+  border-color: #0073e9;
+  color: #0073e9;
+}
+
 .full {
   width: 100%;
 }
@@ -1153,83 +1842,6 @@ function submitB2BOrder() {
   text-align: center;
   color: #64748b;
   font-size: 14px;
-}
-
-.order-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 50;
-  padding: 16px;
-}
-
-.order-modal {
-  background: #ffffff;
-  border-radius: 12px;
-  max-width: 440px;
-  width: 100%;
-  padding: 24px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.modal-tag {
-  background: #dcfce7;
-  color: #15803d;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 999px;
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  font-size: 18px;
-  cursor: pointer;
-  color: #64748b;
-}
-
-.order-modal h2 {
-  margin: 10px 0 4px;
-  font-size: 20px;
-}
-
-.modal-sub {
-  margin: 0 0 16px;
-  font-size: 13px;
-  color: #64748b;
-}
-
-.receipt-box {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin-bottom: 18px;
-}
-
-.receipt-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-  padding: 5px 0;
-}
-
-.receipt-row.total {
-  border-top: 1px dashed #cbd5e1;
-  margin-top: 6px;
-  padding-top: 8px;
-  font-size: 15px;
-  color: #e31837;
 }
 
 @media (max-width: 1024px) {
@@ -1254,11 +1866,23 @@ function submitB2BOrder() {
     margin-top: 6px;
   }
 
+  .readonly-row {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+
+  .readonly-qty,
+  .readonly-row .price-col {
+    grid-column: 2;
+    justify-self: start;
+    text-align: left;
+  }
+
   .price-col {
     text-align: left;
   }
 
-  .form-grid {
+  .form-grid,
+  .confirmed-grid {
     grid-template-columns: 1fr;
   }
 }
