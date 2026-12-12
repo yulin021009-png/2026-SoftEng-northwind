@@ -21,3 +21,12 @@ export async function createOrder(payload) {
   }
   return json.data
 }
+
+export async function fetchOrders() {
+  const res = await fetch(`${API_BASE}/api/orders`)
+  const json = await res.json()
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || 'Failed to load orders.')
+  }
+  return json.data
+}
