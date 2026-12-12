@@ -1,0 +1,26 @@
+// Delivery counties. `id` must match territories.territory_id in 03_db_seed_and_rules/b2b_schema.sql,
+// which decides the sales representative assigned to each order.
+export const counties = [
+  { id: 'TW-TPE', name: 'Taipei City' },
+  { id: 'TW-NWT', name: 'New Taipei City' },
+  { id: 'TW-KEE', name: 'Keelung City' },
+  { id: 'TW-TAO', name: 'Taoyuan City' },
+  { id: 'TW-HSZ', name: 'Hsinchu City' },
+  { id: 'TW-HSQ', name: 'Hsinchu County' },
+  { id: 'TW-ILA', name: 'Yilan County' },
+  { id: 'TW-MIA', name: 'Miaoli County' },
+  { id: 'TW-TXG', name: 'Taichung City' },
+  { id: 'TW-CHA', name: 'Changhua County' },
+  { id: 'TW-NAN', name: 'Nantou County' },
+  { id: 'TW-YUN', name: 'Yunlin County' },
+  { id: 'TW-CYI', name: 'Chiayi City' },
+  { id: 'TW-CYQ', name: 'Chiayi County' },
+  { id: 'TW-TNN', name: 'Tainan City' },
+  { id: 'TW-KHH', name: 'Kaohsiung City' },
+  { id: 'TW-PIF', name: 'Pingtung County' },
+  { id: 'TW-HUA', name: 'Hualien County' },
+  { id: 'TW-TTT', name: 'Taitung County' },
+  { id: 'TW-PEN', name: 'Penghu County' },
+  { id: 'TW-KIN', name: 'Kinmen County' },
+  { id: 'TW-LIE', name: 'Matsu (Lienchiang)' }
+]
