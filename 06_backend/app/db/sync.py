@@ -31,6 +31,7 @@ TABLES = [
     "products",
     "orders",
     "order_details",
+    "supply_requests",
     "restock_notifications",
 ]
 

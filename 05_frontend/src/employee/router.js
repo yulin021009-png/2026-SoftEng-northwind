@@ -6,6 +6,7 @@ import ChangePasswordView from './views/ChangePasswordView.vue'
 import DashboardView from './views/DashboardView.vue'
 import OrderDetailView from './views/OrderDetailView.vue'
 import RestockListView from './views/RestockListView.vue'
+import StockView from './views/StockView.vue'
 
 // 使用 hash 路由（employee.html#/orders/10248），部署時不需額外設定伺服器 fallback
 const router = createRouter({
@@ -16,6 +17,7 @@ const router = createRouter({
     { path: '/', name: 'dashboard', component: DashboardView, meta: { title: '我的轄區與訂單' } },
     { path: '/orders/:id(\\d+)', name: 'order', component: OrderDetailView, props: true, meta: { title: '訂單明細' } },
     { path: '/restock', name: 'restock', component: RestockListView, meta: { title: '補貨通知紀錄' } },
+    { path: '/stock', name: 'stock', component: StockView, meta: { title: '庫存與叫貨' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

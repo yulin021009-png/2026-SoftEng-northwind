@@ -1,7 +1,7 @@
 """在 Neon 建立員工端資料表，並（選擇性）匯入 Northwind 資料集。
 
 用法（於 06_backend 目錄）：
-    python -m app.init_db                  # 建立 employee_accounts、restock_notifications（可重複執行）
+    python -m app.init_db                  # 建立員工端與庫存叫貨資料表（可重複執行）
     python -m app.init_db --with-northwind # 先匯入 Northwind 14 張表（會 DROP 既有同名資料表！）
     python -m app.init_db --sync           # 完成後立即同步一次到 SQLite 備援
 """
@@ -46,6 +46,7 @@ def main() -> int:
             return 1
         run_sql_file(engine, SEED_DIR / "northwind.sql")
     run_sql_file(engine, SEED_DIR / "employee_schema.sql")
+    run_sql_file(engine, SEED_DIR / "stock_schema.sql")
 
     with engine.connect() as conn:
         n = conn.execute(text(

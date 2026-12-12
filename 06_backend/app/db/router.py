@@ -22,6 +22,11 @@ log = logging.getLogger("northwind.db")
 NEON = "neon"
 SQLITE = "sqlite"
 SQLITE_SCHEMA = Path(__file__).with_name("sqlite_schema.sql")
+# 後來新增的欄位：CREATE TABLE IF NOT EXISTS 不會更新既有的備援檔，需另外補上
+SQLITE_ADDED_COLUMNS = [
+    ("products", "restock_qty", "INTEGER NOT NULL DEFAULT 20"),
+    ("order_details", "allocated_qty", "INTEGER"),
+]
 
 
 class DatabaseUnavailable(Exception):
@@ -105,7 +110,11 @@ class DBRouter:
     def _init_sqlite_schema(self) -> None:
         raw = self.sqlite.raw_connection()
         try:
-            raw.driver_connection.executescript(SQLITE_SCHEMA.read_text("utf-8"))
+            conn = raw.driver_connection
+            conn.executescript(SQLITE_SCHEMA.read_text("utf-8"))
+            for table, column, ddl in SQLITE_ADDED_COLUMNS:
+                if column not in [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
             raw.commit()
         finally:
             raw.close()
