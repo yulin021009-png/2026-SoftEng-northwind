@@ -9,6 +9,15 @@ export async function fetchProducts() {
   return json.data
 }
 
+export async function fetchRepresentative(territoryId) {
+  const res = await fetch(`${API_BASE}/api/representatives/${encodeURIComponent(territoryId)}`)
+  const json = await res.json()
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || 'Failed to load representative.')
+  }
+  return json.data
+}
+
 export async function createOrder(payload) {
   const res = await fetch(`${API_BASE}/api/orders`, {
     method: 'POST',

@@ -1,15 +1,17 @@
 <script setup>
-import { createOrder } from './api/client'
+import { createOrder, fetchProducts } from './api/client'
 import { ref, computed } from 'vue'
 import { counties } from './data/counties'
 import CatalogView from './views/CatalogView.vue'
 import LoginView from './views/LoginView.vue'
 import OrdersView from './views/OrdersView.vue'
+import RepContact from './components/RepContact.vue'
 import {
   cartItems,
   cartTotalBoxes,
   orderHistory,
   ambientFreeThreshold,
+  maxOverStock,
   formatTWD
 } from './data/mockData'
 
@@ -247,6 +249,48 @@ function openCart() {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+// Items whose ordered quantity exceeds the current online stock
+const shortageItems = ref([])
+const shortageDialog = ref(null)
+const exceedsLimit = computed(() => shortageItems.value.some((i) => i.shortage > maxOverStock))
+const checkingStock = ref(false)
+const stockError = ref('')
+
+async function proceedToCheckout() {
+  if (selectedItems.value.length === 0 || checkingStock.value) return
+  checkingStock.value = true
+  stockError.value = ''
+  try {
+    const products = await fetchProducts()
+    const stockById = new Map(products.map((p) => [p.id, Math.max(0, p.stock)]))
+    shortageItems.value = selectedItems.value
+      .filter((item) => stockById.has(item.id) && item.qty > stockById.get(item.id))
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        qty: item.qty,
+        stock: stockById.get(item.id),
+        shortage: item.qty - stockById.get(item.id)
+      }))
+  } catch {
+    stockError.value = 'Unable to check current stock. Please try again.'
+    return
+  } finally {
+    checkingStock.value = false
+  }
+
+  if (shortageItems.value.length > 0) {
+    shortageDialog.value.showModal()
+  } else {
+    goToCheckout()
+  }
+}
+
+function confirmShortage() {
+  shortageDialog.value.close()
+  goToCheckout()
+}
+
 function goToCheckout() {
   if (selectedItems.value.length === 0) return
   if (coldBoxes.value > 0 && buyerInfo.value.shippingMethod === 'hct-ambient') {
@@ -480,7 +524,11 @@ function simulatePaymentSuccess() {
 
     <LoginView v-if="activeTab === 'login'" @login-success="handleLoginSuccess" />
 
-    <CatalogView v-else-if="activeTab === 'catalog'" @go-cart="openCart" />
+    <CatalogView
+      v-else-if="activeTab === 'catalog'"
+      :territory-id="buyerInfo.territoryId"
+      @go-cart="openCart"
+    />
 
     <OrdersView
       v-else-if="activeTab === 'orders'"
@@ -954,10 +1002,13 @@ function simulatePaymentSuccess() {
             v-if="currentStep === 'cart'"
             type="button"
             class="primary-btn full"
-            :disabled="selectedItems.length === 0"
-            @click="goToCheckout"
+            :disabled="selectedItems.length === 0 || checkingStock"
+            @click="proceedToCheckout"
           >
-            Proceed to Checkout ({{ selectedItems.length }} {{ selectedItems.length === 1 ? 'item' : 'items' }})
+            <template v-if="checkingStock">Checking stock...</template>
+            <template v-else>
+              Proceed to Checkout ({{ selectedItems.length }} {{ selectedItems.length === 1 ? 'item' : 'items' }})
+            </template>
           </button>
 
           <template v-else>
@@ -974,6 +1025,8 @@ function simulatePaymentSuccess() {
             </button>
           </template>
 
+          <p v-if="currentStep === 'cart' && stockError" class="stock-error" role="alert">{{ stockError }}</p>
+
           <p class="disclaimer">
             {{
               currentStep === 'cart'
@@ -984,6 +1037,44 @@ function simulatePaymentSuccess() {
         </div>
       </aside>
     </main>
+
+    <dialog ref="shortageDialog" class="shortage-dialog" aria-labelledby="shortage-title">
+      <h2 id="shortage-title">Insufficient Online Stock</h2>
+      <p v-if="exceedsLimit">
+        You can order up to {{ maxOverStock }} cases beyond our stock for each item. Please reduce the
+        quantities marked below, or contact your sales representative for a larger order.
+      </p>
+      <p v-else>
+        Our online stock cannot fully cover your order. We will order the missing quantity from our
+        suppliers on your behalf, so these items may take longer to deliver.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Ordered</th>
+            <th>In stock</th>
+            <th>{{ exceedsLimit ? 'Beyond stock' : 'To be ordered for you' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in shortageItems" :key="item.id">
+            <td>{{ item.name }}</td>
+            <td>{{ item.qty }}</td>
+            <td>{{ item.stock }}</td>
+            <td class="shortage-qty">
+              {{ item.shortage }} {{ item.shortage === 1 ? 'case' : 'cases' }}
+              <template v-if="item.shortage > maxOverStock">(max {{ maxOverStock }})</template>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <RepContact v-if="exceedsLimit" :territory-id="buyerInfo.territoryId" />
+      <div class="shortage-actions">
+        <button type="button" class="secondary-btn" @click="shortageDialog.close()">Back to Cart</button>
+        <button v-if="!exceedsLimit" type="button" class="primary-btn" @click="confirmShortage">Agree & Continue</button>
+      </div>
+    </dialog>
   </div>
 </template>
 
@@ -1970,6 +2061,70 @@ function simulatePaymentSuccess() {
 
 .checkout-btn:hover:not(:disabled) {
   background: #c4122d;
+}
+
+.shortage-dialog {
+  margin: auto;
+  width: min(560px, calc(100vw - 32px));
+  padding: 24px;
+  border: none;
+  border-radius: 12px;
+  color: #0f172a;
+  background: #ffffff;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.3);
+}
+
+.shortage-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.shortage-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.shortage-dialog p {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #334155;
+}
+
+.shortage-dialog table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.shortage-dialog th,
+.shortage-dialog td {
+  padding: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: right;
+}
+
+.shortage-dialog th:first-child,
+.shortage-dialog td:first-child {
+  text-align: left;
+}
+
+.shortage-qty {
+  font-weight: 700;
+  color: #b91c1c;
+}
+
+.shortage-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.stock-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #b91c1c;
 }
 
 .secondary-btn {

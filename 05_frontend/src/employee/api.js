@@ -54,10 +54,14 @@ export const api = {
   territories: () => request('GET', '/me/territories'),
   orders: (query) => request('GET', '/me/orders', { query }),
   order: (orderId) => request('GET', `/orders/${orderId}`),
-  sendRestock: (orderId, productIds) =>
+  sendRestock: (orderId, quantities) =>
     request('POST', `/orders/${orderId}/restock-notifications`, {
-      body: productIds?.length ? { product_ids: productIds } : {},
+      body: { product_ids: Object.keys(quantities).map(Number), quantities },
     }),
   restockNotifications: (orderId) => request('GET', '/restock-notifications', { query: { order_id: orderId } }),
+  stock: () => request('GET', '/stock'),
+  setRestockQty: (productId, qty) => request('PUT', `/stock/${productId}`, { body: { restock_qty: qty } }),
+  requestSupply: (productId) => request('POST', `/stock/${productId}/supply-requests`),
+  receiveSupply: (requestId) => request('POST', `/supply-requests/${requestId}/receive`),
   health: () => request('GET', '/health'),
 }

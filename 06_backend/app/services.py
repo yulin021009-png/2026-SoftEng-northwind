@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .db.router import DB, to_date, to_datetime
+from .stock import total_shortage
 
 
 def iso(value: Any) -> str | None:
@@ -29,11 +30,14 @@ def order_status(shipped_date: Any) -> str:
     return "pending" if shipped_date in (None, "") else "shipped"
 
 
-def shortfall(quantity: int, stock: int | None, status: str) -> int:
-    """缺貨數量：未出貨訂單中，訂購數量超過現有庫存的部分。"""
+def shortfall(quantity: int, stock: int | None, status: str, allocated: int | None) -> int:
+    """缺貨數量：未出貨訂單中尚未配到貨的部分。
+
+    B2B 訂單下單時已扣庫存，以配貨數量 allocated 計算；舊訂單（None）則與現有庫存比較。
+    """
     if status != "pending":
         return 0
-    return max(0, int(quantity) - int(stock or 0))
+    return max(0, int(quantity) - int((stock or 0) if allocated is None else allocated))
 
 
 def list_employee_orders(db: DB, employee_id: int) -> list[dict]:
@@ -41,7 +45,7 @@ def list_employee_orders(db: DB, employee_id: int) -> list[dict]:
         """
         SELECT o.order_id, o.order_date, o.required_date, o.shipped_date, o.freight,
                o.customer_id, c.company_name AS customer_name, s.company_name AS shipper_name,
-               d.product_id, d.unit_price, d.quantity, d.discount, p.units_in_stock
+               d.product_id, d.unit_price, d.quantity, d.discount, d.allocated_qty, p.units_in_stock
         FROM orders o
         LEFT JOIN customers c ON c.customer_id = o.customer_id
         LEFT JOIN shippers s ON s.shipper_id = o.ship_via
@@ -73,7 +77,7 @@ def list_employee_orders(db: DB, employee_id: int) -> list[dict]:
         if r["product_id"] is not None:
             o["item_count"] += 1
             o["subtotal"] += float(r["unit_price"]) * int(r["quantity"]) * (1 - float(r["discount"]))
-            if shortfall(r["quantity"], r["units_in_stock"], o["status"]) > 0:
+            if shortfall(r["quantity"], r["units_in_stock"], o["status"], r["allocated_qty"]) > 0:
                 o["shortage_count"] += 1
 
     result = []
@@ -107,8 +111,10 @@ def get_order_header(db: DB, order_id: int) -> dict | None:
 def get_order_items(db: DB, order_id: int, status: str) -> list[dict]:
     rows = db.all(
         """
-        SELECT d.product_id, p.product_name, d.unit_price, d.quantity, d.discount,
-               p.units_in_stock, p.units_on_order, p.reorder_level, p.discontinued,
+        SELECT d.product_id, p.product_name, d.unit_price, d.quantity, d.discount, d.allocated_qty,
+               p.units_in_stock, p.units_on_order, p.reorder_level, p.discontinued, p.restock_qty,
+               (SELECT r.quantity FROM supply_requests r
+                 WHERE r.product_id = d.product_id AND r.status = 'ordered') AS open_request_qty,
                sp.supplier_id, sp.company_name AS supplier_name,
                sp.contact_name AS supplier_contact, sp.phone AS supplier_phone,
                (SELECT MAX(rn.created_at) FROM restock_notifications rn
@@ -124,12 +130,13 @@ def get_order_items(db: DB, order_id: int, status: str) -> list[dict]:
     items = []
     for r in rows:
         line_total = float(r["unit_price"]) * int(r["quantity"]) * (1 - float(r["discount"]))
-        short = shortfall(r["quantity"], r["units_in_stock"], status)
+        short = shortfall(r["quantity"], r["units_in_stock"], status, r["allocated_qty"])
         items.append({
             "product_id": r["product_id"],
             "product_name": clean(r["product_name"]),
             "unit_price": money(r["unit_price"]),
             "quantity": int(r["quantity"]),
+            "allocated_qty": r["allocated_qty"],
             "discount": round(float(r["discount"]), 2),
             "line_total": money(line_total),
             "units_in_stock": int(r["units_in_stock"] or 0),
@@ -138,6 +145,9 @@ def get_order_items(db: DB, order_id: int, status: str) -> list[dict]:
             "discontinued": bool(r["discontinued"]),
             "shortfall_qty": short,
             "is_shortage": short > 0,
+            "total_shortage_qty": total_shortage(db, r["product_id"]) if short > 0 else 0,
+            "restock_qty": r["restock_qty"],
+            "open_request_qty": r["open_request_qty"],
             "notified_at": iso_dt(r["notified_at"]),
             "supplier": None if r["supplier_id"] is None else {
                 "supplier_id": r["supplier_id"],

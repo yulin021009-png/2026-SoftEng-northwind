@@ -4,8 +4,12 @@ import { fetchProducts } from '../api/client'
 import {
   cartItems,
   addProductToCart,
-  formatTWD
+  formatTWD,
+  maxOverStock
 } from '../data/mockData'
+import RepContact from '../components/RepContact.vue'
+
+defineProps({ territoryId: { type: String, default: '' } })
 
 const emit = defineEmits(['go-cart'])
 
@@ -79,8 +83,28 @@ function getDraftQty(productId) {
 }
 
 function stepDraftQty(productId, delta) {
-  const next = Math.max(1, getDraftQty(productId) + delta)
+  const next = Math.max(1, (Number(getDraftQty(productId)) || 0) + delta)
   qtyDrafts.value = { ...qtyDrafts.value, [productId]: next }
+}
+
+// Keeps an empty field empty while typing; isValidDraft decides whether it can be added
+function setDraftQty(productId, raw) {
+  qtyDrafts.value = { ...qtyDrafts.value, [productId]: raw === '' ? '' : Number(raw) }
+}
+
+function isValidDraft(productId) {
+  const qty = getDraftQty(productId)
+  return Number.isInteger(qty) && qty >= 1
+}
+
+// Cases beyond current stock, including what is already in the cart
+function getOverStock(product) {
+  if (product.discontinued || !isValidDraft(product.id)) return 0
+  return Math.max(0, getInCartQty(product.id) + getDraftQty(product.id) - Math.max(0, product.stock))
+}
+
+function canAdd(product) {
+  return !product.discontinued && isValidDraft(product.id) && getOverStock(product) <= maxOverStock
 }
 
 function getInCartQty(productId) {
@@ -89,6 +113,7 @@ function getInCartQty(productId) {
 }
 
 function handleAdd(product) {
+  if (!canAdd(product)) return
   const qty = getDraftQty(product.id)
   addProductToCart(product, qty)
   recentlyAddedId.value = product.id
@@ -197,6 +222,7 @@ function resetFilters() {
               {{ getTempLabel(product) }}
             </span>
             <span v-if="product.badge" class="badge-tag">{{ product.badge }}</span>
+            <span v-if="product.discontinued" class="badge-discontinued">Discontinued</span>
             <span class="sku-label">{{ product.sku }}</span>
           </div>
 
@@ -208,6 +234,14 @@ function resetFilters() {
             <div class="per-box">/ case (excl. tax)</div>
           </div>
 
+          <div v-if="product.stock > 0" class="stock-line">
+            In stock: {{ product.stock }} {{ product.stock === 1 ? 'case' : 'cases' }}
+          </div>
+          <div v-else-if="product.incoming > 0 && !product.discontinued" class="stock-line stock-incoming">
+            Restocking: {{ product.incoming }} {{ product.incoming === 1 ? 'case' : 'cases' }} available
+          </div>
+          <div v-else class="stock-line stock-empty">Out of stock</div>
+
           <div class="in-cart-status">
             <span v-if="getInCartQty(product.id) > 0" class="in-cart-badge">
               In cart: {{ getInCartQty(product.id) }} {{ getInCartQty(product.id) === 1 ? 'case' : 'cases' }}
@@ -215,18 +249,47 @@ function resetFilters() {
             <span v-else class="no-cart-text">Not in cart</span>
           </div>
 
+          <div v-if="!product.discontinued && !isValidDraft(product.id)" class="qty-notice qty-blocked">
+            Enter a whole number of 1 or more.
+          </div>
+          <div v-else-if="getOverStock(product) > maxOverStock" class="qty-notice qty-blocked">
+            You can order up to {{ maxOverStock }} cases beyond our stock
+            ({{ Math.max(0, product.stock) + maxOverStock }} in total, including your cart).
+            For larger orders, please contact your sales representative:
+            <RepContact :territory-id="territoryId" />
+          </div>
+          <div v-else-if="getOverStock(product) > 0" class="qty-notice">
+            Not enough stock: {{ getOverStock(product) }} {{ getOverStock(product) === 1 ? 'case' : 'cases' }}
+            will need to be ordered from our supplier.
+          </div>
+
           <div class="card-footer-actions">
             <div class="qty-stepper">
               <button
                 type="button"
                 class="step-q-btn"
-                :disabled="getDraftQty(product.id) <= 1"
+                :disabled="product.discontinued || getDraftQty(product.id) <= 1"
                 @click="stepDraftQty(product.id, -1)"
               >
                 −
               </button>
-              <span class="step-q-val">{{ getDraftQty(product.id) }} {{ getDraftQty(product.id) === 1 ? 'case' : 'cases' }}</span>
-              <button type="button" class="step-q-btn" @click="stepDraftQty(product.id, 1)">
+              <input
+                type="number"
+                min="1"
+                step="1"
+                class="step-q-input"
+                :value="getDraftQty(product.id)"
+                :disabled="product.discontinued"
+                :aria-label="`Cases of ${product.name}`"
+                @input="setDraftQty(product.id, $event.target.value)"
+                @keyup.enter="handleAdd(product)"
+              />
+              <button
+                type="button"
+                class="step-q-btn"
+                :disabled="product.discontinued"
+                @click="stepDraftQty(product.id, 1)"
+              >
                 +
               </button>
             </div>
@@ -235,9 +298,10 @@ function resetFilters() {
               type="button"
               class="add-cart-btn"
               :class="{ added: recentlyAddedId === product.id }"
+              :disabled="!canAdd(product)"
               @click="handleAdd(product)"
             >
-              {{ recentlyAddedId === product.id ? '✓ Added to Cart' : 'Add to Cart' }}
+              {{ product.discontinued ? 'Unavailable' : recentlyAddedId === product.id ? '✓ Added to Cart' : 'Add to Cart' }}
             </button>
           </div>
         </article>
@@ -448,6 +512,36 @@ function resetFilters() {
   color: #0369a1;
 }
 
+.badge-discontinued {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.stock-line {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #15803d;
+}
+
+.stock-line.stock-incoming {
+  color: #b45309;
+}
+
+.stock-line.stock-empty {
+  color: #b91c1c;
+}
+
+.add-cart-btn:disabled {
+  background: #cbd5e1;
+  color: #475569;
+  cursor: not-allowed;
+}
+
 .badge-tag {
   background: #0f3d7a;
   color: #ffffff;
@@ -540,11 +634,32 @@ function resetFilters() {
   cursor: not-allowed;
 }
 
-.step-q-val {
-  min-width: 58px;
+.step-q-input {
+  width: 58px;
+  height: 34px;
+  border: none;
   text-align: center;
   font-size: 13px;
   font-weight: 600;
+  appearance: textfield;
+}
+
+.step-q-input::-webkit-inner-spin-button,
+.step-q-input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.qty-notice {
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #b45309;
+}
+
+.qty-notice.qty-blocked {
+  color: #b91c1c;
 }
 
 .add-cart-btn {
@@ -559,7 +674,7 @@ function resetFilters() {
   cursor: pointer;
 }
 
-.add-cart-btn:hover {
+.add-cart-btn:hover:not(:disabled) {
   background: #005bb8;
 }
 

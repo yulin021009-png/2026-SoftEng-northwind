@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
@@ -15,6 +17,7 @@ from ..services import (
     money,
     order_status,
 )
+from ..stock import SupplyTooSmall, set_supply
 
 router = APIRouter(tags=["訂單與補貨"])
 
@@ -82,6 +85,10 @@ class RestockIn(BaseModel):
     product_ids: list[int] | None = Field(
         None, description="要通知補貨的商品；省略則通知此訂單所有缺貨且尚未通知的商品"
     )
+    quantities: dict[int, Annotated[int, Field(ge=1, le=10000)]] = Field(
+        default_factory=dict,
+        description="各商品的叫貨數量（product_id → 箱數），不可少於所有未出貨訂單的總缺貨量；省略則自動決定",
+    )
 
 
 @router.post(
@@ -120,6 +127,18 @@ def create_restock_notifications(
         if item["supplier"] is None:
             skipped.append({"product_id": item["product_id"], "reason": "商品沒有供應商資料"})
             continue
+        # 備援模式下庫存異動不會回寫 Neon，只記錄通知、不叫貨
+        supply_qty = None
+        if not db.failover:
+            try:
+                supply_qty = set_supply(
+                    db, item["product_id"], body.quantities.get(item["product_id"]) if body else None
+                )
+            except SupplyTooSmall as exc:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"{item['product_name']} 至少要補 {exc.minimum} 箱，才能滿足所有未出貨訂單",
+                ) from None
         row = db.one(
             """
             INSERT INTO restock_notifications (
@@ -151,6 +170,7 @@ def create_restock_notifications(
             "product_name": item["product_name"],
             "supplier": item["supplier"]["company_name"],
             "shortfall_qty": item["shortfall_qty"],
+            "supply_qty": supply_qty,
         })
 
     if not created and not skipped:
