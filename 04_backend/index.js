@@ -196,6 +196,135 @@ app.post('/api/orders', async (req, res) => {
   }
 })
 
+app.get('/api/orders', async (req, res) => {
+  try {
+    const ordersRes = await pool.query(`
+      SELECT
+        order_id,
+        customer_id,
+        order_date,
+        freight,
+        ship_name,
+        ship_address,
+        status,
+        po_number,
+        payment_method,
+        invoice_type,
+        grand_total
+      FROM orders
+      ORDER BY order_id DESC
+      LIMIT 50
+    `)
+
+    const orderRows = ordersRes.rows
+    if (orderRows.length === 0) {
+      return res.json({ ok: true, data: [] })
+    }
+
+    const orderIds = orderRows.map((r) => r.order_id)
+    const detailsRes = await pool.query(
+      `
+        SELECT
+          od.order_id,
+          od.product_id,
+          od.unit_price,
+          od.quantity,
+          od.discount,
+          p.product_name,
+          p.sku,
+          p.temp_zone,
+          p.quantity_per_unit
+        FROM order_details od
+        LEFT JOIN products p ON od.product_id = p.product_id
+        WHERE od.order_id = ANY($1::smallint[])
+        ORDER BY od.product_id ASC
+      `,
+      [orderIds]
+    )
+
+    const itemsByOrderId = new Map()
+    for (const d of detailsRes.rows) {
+      const list = itemsByOrderId.get(d.order_id) || []
+      const tempZone = d.temp_zone || 'ambient'
+      const tempLabel =
+        tempZone === 'chilled'
+          ? 'Chilled (0–7°C)'
+          : tempZone === 'frozen'
+            ? 'Frozen (-18°C)'
+            : 'Ambient'
+
+      list.push({
+        id: `NW-PRD-${d.product_id}`,
+        productId: d.product_id,
+        sku: d.sku || `SKU-${String(d.product_id).padStart(5, '0')}`,
+        name: d.product_name || `Product #${d.product_id}`,
+        spec: d.quantity_per_unit || 'Standard Case',
+        tempZone,
+        tempLabel,
+        unitPrice: Number(d.unit_price ?? 0),
+        qty: Number(d.quantity ?? 1)
+      })
+      itemsByOrderId.set(d.order_id, list)
+    }
+
+    const paymentLabelMap = {
+      'gateway-card': 'Third-Party Commercial Payment Gateway (Corporate Card / Online Transfer)',
+      'virtual-account': 'Corporate Online Banking / ATM Dedicated Virtual Account',
+      'b2b-bnpl': 'B2B Buy Now, Pay Later (Instant Credit Check · Net 30)'
+    }
+
+    const data = orderRows.map((row) => {
+      const suffix = String(row.order_id).padStart(8, '0')
+      const items = itemsByOrderId.get(row.order_id) || []
+      const totalBoxes = items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0)
+      const shipNameStr = row.ship_name || ''
+      const parenIdx = shipNameStr.indexOf('(')
+      const rawCompany = parenIdx >= 0 ? shipNameStr.slice(0, parenIdx).trim() : shipNameStr.trim()
+      const companyName = rawCompany || row.customer_id || 'Northwind Buyer'
+      const taxMatch = shipNameStr.match(/\((\d{2,8})/)
+      const taxId = taxMatch && taxMatch[1].length === 8 ? taxMatch[1] : '24581930'
+
+      const freightNum = Number(row.freight ?? 0)
+      const shippingTitle =
+        row.payment_method === 'cold-chain'
+          ? 'Cold-Chain Freight (Chilled 0–7°C / Frozen -18°C)'
+          : freightNum === 600
+            ? 'Dedicated Express Van (Urgent Route)'
+            : 'Ambient Commercial Freight (HCT Logistics)'
+
+      const computedSubtotal = items.reduce((s, i) => s + i.unitPrice * i.qty, 0)
+      const grandTotal =
+        row.grand_total !== null && row.grand_total !== undefined
+          ? Number(row.grand_total)
+          : Math.round(computedSubtotal * 1.05 + freightNum)
+
+      return {
+        orderId: row.order_id,
+        orderNo: `NW-${suffix}`,
+        status: row.status || 'PENDING_PAYMENT',
+        submittedAt: row.order_date
+          ? new Date(row.order_date).toLocaleDateString('en-US')
+          : '—',
+        companyName,
+        taxId,
+        poNumber: row.po_number || '',
+        shippingTitle,
+        paymentMethodId: row.payment_method || 'gateway-card',
+        paymentTitle: paymentLabelMap[row.payment_method] || row.payment_method || 'Commercial Gateway',
+        totalBoxes,
+        grandTotal,
+        items
+      }
+    })
+
+    res.json({ ok: true, data })
+  } catch (err) {
+    console.error('GET /api/orders failed:', err)
+    res.status(500).json({ ok: false, error: err.message || String(err) })
+  }
+})
+
+
 app.listen(port, () => {
   console.log(`Northwind B2B API running on http://localhost:${port}`)
 })
