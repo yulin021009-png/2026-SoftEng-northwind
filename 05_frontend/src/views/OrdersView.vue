@@ -9,10 +9,10 @@ const expandedOrderNo = ref(orderHistory.value[0]?.orderNo || '')
 const reorderedOrderNo = ref('')
 
 const statusTabs = [
-  { id: 'all', label: '全部採購單' },
-  { id: 'PENDING_PAYMENT', label: '待付款' },
-  { id: 'PAID_READY_TO_SHIP', label: '已付款／待出貨' },
-  { id: 'SHIPPED', label: '已出貨' }
+  { id: 'all', label: 'All Orders' },
+  { id: 'PENDING_PAYMENT', label: 'Pending Payment' },
+  { id: 'PAID_READY_TO_SHIP', label: 'Paid / Ready to Ship' },
+  { id: 'SHIPPED', label: 'Shipped' }
 ]
 
 const filteredOrders = computed(() => {
@@ -22,12 +22,19 @@ const filteredOrders = computed(() => {
 
 function statusMeta(status) {
   if (status === 'PENDING_PAYMENT') {
-    return { text: '待付款', cls: 'st-pending' }
+    return { text: 'Pending Payment', cls: 'st-pending' }
   }
   if (status === 'PAID_READY_TO_SHIP') {
-    return { text: '已付款／待出貨', cls: 'st-paid' }
+    return { text: 'Paid / Ready to Ship', cls: 'st-paid' }
   }
-  return { text: '已出貨', cls: 'st-shipped' }
+  return { text: 'Shipped', cls: 'st-shipped' }
+}
+
+function getTempLabel(item) {
+  if (item.tempLabel) return item.tempLabel
+  if (item.tempZone === 'chilled') return 'Chilled (0–7°C)'
+  if (item.tempZone === 'frozen') return 'Frozen (-18°C)'
+  return 'Ambient'
 }
 
 function toggleDetail(orderNo) {
@@ -46,17 +53,17 @@ function handleReorder(order) {
     <section class="orders-header-card">
       <div class="orders-header-top">
         <div>
-          <h2 class="orders-heading">歷史採購紀錄與一鍵補貨</h2>
+          <h2 class="orders-heading">Order History & Quick Reorder</h2>
           <p class="orders-sub">
-            查看企業歷年採購單、PO 單號、配送與金流狀態，或一鍵將整張採購單加入購物車再次補貨。
+            Review past purchase orders, PO numbers, shipping and payment statuses, or reorder an entire order into your cart in one click.
           </p>
         </div>
         <div class="header-actions">
           <button type="button" class="secondary-btn" @click="emit('go-catalog')">
-            前往採購目錄
+            Back to Catalog
           </button>
           <button type="button" class="primary-btn" @click="emit('go-cart')">
-            前往採購購物車
+            Go to Cart
           </button>
         </div>
       </div>
@@ -76,7 +83,7 @@ function handleReorder(order) {
     </section>
 
     <div v-if="filteredOrders.length === 0" class="empty-orders">
-      目前此狀態下沒有採購紀錄。
+      No orders found for this status filter.
     </div>
 
     <div v-else class="order-list">
@@ -87,37 +94,41 @@ function handleReorder(order) {
             <span class="status-badge" :class="statusMeta(order.status).cls">
               {{ statusMeta(order.status).text }}
             </span>
-            <span v-if="order.poNumber" class="po-tag">PO：{{ order.poNumber }}</span>
+            <span v-if="order.poNumber" class="po-tag">PO: {{ order.poNumber }}</span>
           </div>
-          <span class="order-date">下單時間：{{ order.submittedAt }}</span>
+          <span class="order-date">Placed: {{ order.submittedAt }}</span>
         </div>
 
         <div class="order-meta-grid">
           <div>
-            <span class="meta-label">採購企業</span>
-            <div class="meta-val">{{ order.companyName }}（{{ order.taxId }}）</div>
+            <span class="meta-label">Company</span>
+            <div class="meta-val">{{ order.companyName }} ({{ order.taxId }})</div>
           </div>
           <div>
-            <span class="meta-label">寄送方式</span>
+            <span class="meta-label">Shipping Method</span>
             <div class="meta-val">{{ order.shippingTitle }}</div>
           </div>
           <div>
-            <span class="meta-label">支付管道</span>
+            <span class="meta-label">Payment Method</span>
             <div class="meta-val">{{ order.paymentTitle }}</div>
           </div>
           <div class="amount-col">
-            <span class="meta-label">含稅總額（共 {{ order.totalBoxes }} 箱）</span>
+            <span class="meta-label">Total (incl. tax · {{ order.totalBoxes }} {{ order.totalBoxes === 1 ? 'case' : 'cases' }})</span>
             <div class="order-total">{{ formatTWD(order.grandTotal) }}</div>
           </div>
         </div>
 
         <div class="order-card-actions">
           <button type="button" class="ghost-btn" @click="toggleDetail(order.orderNo)">
-            {{ expandedOrderNo === order.orderNo ? '收合商品明細 ▲' : `查看商品明細（${order.items.length} 項） ▼` }}
+            {{
+              expandedOrderNo === order.orderNo
+                ? 'Hide Line Items ▲'
+                : `View Line Items (${order.items.length} ${order.items.length === 1 ? 'item' : 'items'}) ▼`
+            }}
           </button>
 
           <button type="button" class="reorder-btn" @click="handleReorder(order)">
-            {{ reorderedOrderNo === order.orderNo ? '✓ 已帶入購物車' : '一鍵整單補貨' }}
+            {{ reorderedOrderNo === order.orderNo ? '✓ Added to Cart' : 'Reorder Full Order' }}
           </button>
         </div>
 
@@ -128,12 +139,14 @@ function handleReorder(order) {
                 class="temp-badge"
                 :class="item.tempZone === 'ambient' ? 'temp-ambient' : 'temp-cold'"
               >
-                {{ item.tempLabel }}
+                {{ getTempLabel(item) }}
               </span>
               <strong>{{ item.name }}</strong>
               <span class="detail-sku">{{ item.sku }}</span>
             </div>
-            <div class="detail-qty">{{ item.qty }} 箱 × {{ formatTWD(item.unitPrice) }}</div>
+            <div class="detail-qty">
+              {{ item.qty }} {{ item.qty === 1 ? 'case' : 'cases' }} × {{ formatTWD(item.unitPrice) }}
+            </div>
             <div class="detail-subtotal">{{ formatTWD(item.unitPrice * item.qty) }}</div>
           </div>
         </div>

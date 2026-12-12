@@ -1,4 +1,5 @@
 <script setup>
+import { createOrder } from './api/client'
 import { ref, computed } from 'vue'
 import CatalogView from './views/CatalogView.vue'
 import LoginView from './views/LoginView.vue'
@@ -11,7 +12,7 @@ import {
   formatTWD
 } from './data/mockData'
 
-// 'login' (企業登入與開通) | 'catalog' (企業採購目錄) | 'orders' (歷史採購紀錄) | 'checkout-flow' (01 購物車 → 02 結帳 → 03 訂單成立與付款)
+// 'login' (Enterprise Sign-In & Tax ID Setup) | 'catalog' (Catalog) | 'orders' (Order History) | 'checkout-flow' (01 Cart → 02 Checkout → 03 Order & Payment)
 const activeTab = ref('catalog')
 const currentStep = ref('cart')
 
@@ -32,12 +33,12 @@ const buyerInfo = ref({
 })
 
 const requiredFields = [
-  { key: 'companyName', label: '公司名稱（買受人）' },
-  { key: 'taxId', label: '統一編號' },
-  { key: 'contactName', label: '採購聯絡人' },
-  { key: 'phone', label: '聯絡電話' },
-  { key: 'address', label: '企業收貨地址' },
-  { key: 'invoiceType', label: '發票開立方式' }
+  { key: 'companyName', label: 'Company Name (Buyer)' },
+  { key: 'taxId', label: 'Tax ID' },
+  { key: 'contactName', label: 'Buyer Contact' },
+  { key: 'phone', label: 'Phone Number' },
+  { key: 'address', label: 'Delivery Address' },
+  { key: 'invoiceType', label: 'Invoice Type' }
 ]
 
 const fieldErrors = ref({})
@@ -78,6 +79,13 @@ const subtotalBeforeTax = computed(() =>
 
 const bulkDiscount = computed(() => (totalBoxes.value >= 10 ? 800 : 0))
 
+function getTempLabel(item) {
+  if (item.tempLabel) return item.tempLabel
+  if (item.tempZone === 'chilled') return 'Chilled (0–7°C)'
+  if (item.tempZone === 'frozen') return 'Frozen (-18°C)'
+  return 'Ambient'
+}
+
 const shippingOptions = computed(() => {
   const boxes = totalBoxes.value
   const sub = subtotalBeforeTax.value
@@ -97,39 +105,39 @@ const shippingOptions = computed(() => {
   return [
     {
       id: 'hct-ambient',
-      title: '常溫企業貨運（新竹物流）',
-      desc: '適用常溫乾貨與包材；未稅滿 NT$ 15,000 免運，未滿首箱 NT$ 130、續箱 NT$ 90 / 箱',
+      title: 'Ambient Commercial Freight (HCT Logistics)',
+      desc: 'For ambient dry goods & packaging; free over NT$ 15,000 pre-tax, otherwise NT$ 130 first case + NT$ 90 / additional case',
       fee: hctFee,
       formulaNote:
         boxes === 0
-          ? '未選取商品'
+          ? 'No items selected'
           : hctFee === 0
-            ? '已達 NT$ 15,000 免運門檻'
-            : `首箱 $130 + 續箱 ${Math.max(0, boxes - 1)} × $90`
+            ? 'Free freight unlocked (NT$ 15,000+)'
+            : `1st case $130 + ${Math.max(0, boxes - 1)} × $90`
     },
     {
       id: 'dedicated-van',
-      title: '企業專車配送（急單路線）',
-      desc: '16:00 前下單隔日送達門市／倉庫；未稅滿 NT$ 20,000 免運，未滿統一專車費 NT$ 600',
+      title: 'Dedicated Express Van (Urgent Route)',
+      desc: 'Next-day store/warehouse delivery for orders placed before 16:00; free over NT$ 20,000 pre-tax, otherwise NT$ 600 flat route fee',
       fee: expressFee,
       formulaNote:
         boxes === 0
-          ? '未選取商品'
+          ? 'No items selected'
           : expressFee === 0
-            ? '已達 NT$ 20,000 專車免運'
-            : '單趟路線專車費（不限箱數）'
+            ? 'Free express van unlocked (NT$ 20,000+)'
+            : 'Flat route fee per trip (any case count)'
     },
     {
       id: 'cold-chain',
-      title: '低溫冷鏈貨運（冷藏 0–7°C / 冷凍 -18°C）',
-      desc: '控溫專車不與常溫混箱（單箱限 120 cm / 20 kg 內）；低溫未稅滿 NT$ 25,000 免運，未滿每箱 NT$ 225',
+      title: 'Cold-Chain Freight (Chilled 0–7°C / Frozen -18°C)',
+      desc: 'Temperature-controlled van packed separately from ambient items (max 120 cm / 20 kg per case); free over NT$ 25,000 pre-tax, otherwise NT$ 225 / case',
       fee: coldFee,
       formulaNote:
         boxes === 0
-          ? '未選取商品'
+          ? 'No items selected'
           : coldFee === 0
-            ? '已達 NT$ 25,000 冷鏈免運'
-            : `${billableColdBoxes} 箱 × NT$ 225`
+            ? 'Free cold-chain unlocked (NT$ 25,000+)'
+            : `${billableColdBoxes} ${billableColdBoxes === 1 ? 'case' : 'cases'} × NT$ 225`
     }
   ]
 })
@@ -137,18 +145,18 @@ const shippingOptions = computed(() => {
 const paymentOptions = [
   {
     id: 'gateway-card',
-    title: '第三方商務金流收銀台（企業商務信用卡 / 網路轉帳）',
-    desc: '採購單成立後導向合作商務金流加密收銀台付款，本系統不留存卡號，付款成功後自動回寫訂單狀態'
+    title: 'Third-Party Commercial Payment Gateway (Corporate Card / Online Transfer)',
+    desc: 'Redirected to an encrypted merchant checkout page after order creation; no card numbers stored locally, and order status updates automatically upon payment.'
   },
   {
     id: 'virtual-account',
-    title: '企業網銀 / ATM 專屬虛擬帳號匯款',
-    desc: '訂單成立後配發一組專屬虛擬帳號，由公司財務依統一編號與 PO 單號轉帳，入帳後自動對帳出貨'
+    title: 'Corporate Online Banking / ATM Dedicated Virtual Account',
+    desc: 'Generates a dedicated virtual account upon order placement for finance transfer by Tax ID and PO number, with automatic reconciliation.'
   },
   {
     id: 'b2b-bnpl',
-    title: 'B2B 企業先買後付（第三方金流即時核額・30 天付款）',
-    desc: '送出訂單後由合作金流依統一編號即時審核額度，無須事先簽訂紙本合約即可於發票日後 30 天付款'
+    title: 'B2B Buy Now, Pay Later (Instant Credit Check · Net 30)',
+    desc: 'Instant Tax ID credit evaluation upon submission with no prior paper contract required; settle within 30 days of invoice date.'
   }
 ]
 
@@ -262,23 +270,23 @@ function validateBuyerInfo() {
   for (const field of requiredFields) {
     const val = String(buyerInfo.value[field.key] ?? '').trim()
     if (!val) {
-      nextErrors[field.key] = `請填寫${field.label}`
+      nextErrors[field.key] = `Please enter ${field.label}`
       missingLabels.push(field.label)
     }
   }
 
   const cleanTaxId = String(buyerInfo.value.taxId ?? '').trim()
   if (cleanTaxId && !/^\d{8}$/.test(cleanTaxId)) {
-    nextErrors.taxId = '統一編號須為 8 碼數字'
-    if (!missingLabels.includes('統一編號')) {
-      missingLabels.push('統一編號（須為 8 碼數字）')
+    nextErrors.taxId = 'Tax ID must be an 8-digit number'
+    if (!missingLabels.includes('Tax ID')) {
+      missingLabels.push('Tax ID (8 digits)')
     }
   }
 
   fieldErrors.value = nextErrors
 
   if (missingLabels.length > 0) {
-    validationSummary.value = `請先完成必填欄位：${missingLabels.join('、')}`
+    validationSummary.value = `Please complete required fields: ${missingLabels.join(', ')}`
     return false
   }
 
@@ -297,42 +305,37 @@ function removeItem(id) {
   cartItems.value = cartItems.value.filter((item) => item.id !== id)
 }
 
-function submitB2BOrder() {
+async function submitB2BOrder() {
   if (selectedItems.value.length === 0) return
   if (!validateBuyerInfo()) return
 
-  const suffix = Date.now().toString().slice(-8)
-  const submittedAt = new Date().toLocaleString('zh-TW')
-  const orderRecord = {
-    orderNo: `NW-${suffix}`,
-    status: 'PENDING_PAYMENT',
-    submittedAt,
-    paidAt: null,
-    companyName: buyerInfo.value.companyName.trim(),
-    taxId: buyerInfo.value.taxId.trim(),
-    contactName: buyerInfo.value.contactName.trim(),
-    phone: buyerInfo.value.phone.trim(),
-    address: buyerInfo.value.address.trim(),
-    poNumber: buyerInfo.value.poNumber.trim(),
-    shippingTitle: activeShippingOption.value.title,
-    shippingFee: shippingFee.value,
-    paymentMethodId: buyerInfo.value.paymentMethod,
-    paymentTitle: activePaymentOption.value.title,
-    virtualAccount: `808-9527-${suffix}`,
-    bnplCreditLimit: 'NT$ 300,000（即時核准額度）',
-    gatewayTradeNo: `GW${suffix}88`,
-    items: selectedItems.value.map((i) => ({ ...i })),
-    totalBoxes: totalBoxes.value,
-    grandTotal: grandTotal.value
+  try {
+    const orderRecord = await createOrder({
+      companyName: buyerInfo.value.companyName.trim(),
+      taxId: buyerInfo.value.taxId.trim(),
+      contactName: buyerInfo.value.contactName.trim(),
+      phone: buyerInfo.value.phone.trim(),
+      address: buyerInfo.value.address.trim(),
+      poNumber: buyerInfo.value.poNumber.trim(),
+      shippingTitle: activeShippingOption.value.title,
+      shippingFee: shippingFee.value,
+      paymentMethodId: buyerInfo.value.paymentMethod,
+      paymentTitle: activePaymentOption.value.title,
+      invoiceType: buyerInfo.value.invoiceType,
+      items: selectedItems.value.map((i) => ({ ...i })),
+      totalBoxes: totalBoxes.value,
+      grandTotal: grandTotal.value
+    })
+
+    createdOrder.value = orderRecord
+    orderHistory.value = [orderRecord, ...orderHistory.value]
+    copiedAccount.value = false
+    currentStep.value = 'confirmed'
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch (err) {
+    validationSummary.value = err.message || 'Failed to submit order.'
   }
-
-  createdOrder.value = orderRecord
-  orderHistory.value = [orderRecord, ...orderHistory.value]
-  copiedAccount.value = false
-  currentStep.value = 'confirmed'
-  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
-
 async function copyVirtualAccount(acc) {
   try {
     await navigator.clipboard.writeText(acc)
@@ -344,7 +347,7 @@ async function copyVirtualAccount(acc) {
 
 function simulatePaymentSuccess() {
   if (!createdOrder.value) return
-  const paidAt = new Date().toLocaleString('zh-TW')
+  const paidAt = new Date().toLocaleString('en-US')
   createdOrder.value.status = 'PAID_READY_TO_SHIP'
   createdOrder.value.paidAt = paidAt
   const target = orderHistory.value.find((o) => o.orderNo === createdOrder.value.orderNo)
@@ -369,7 +372,7 @@ function simulatePaymentSuccess() {
               :class="{ active: activeTab === 'catalog' }"
               @click="openCatalog"
             >
-              採購目錄
+              Catalog
             </button>
             <button
               type="button"
@@ -377,7 +380,7 @@ function simulatePaymentSuccess() {
               :class="{ active: activeTab === 'checkout-flow' }"
               @click="openCart"
             >
-              採購購物車（{{ cartItems.length }}）
+              Cart ({{ cartItems.length }})
             </button>
             <button
               type="button"
@@ -385,7 +388,7 @@ function simulatePaymentSuccess() {
               :class="{ active: activeTab === 'orders' }"
               @click="openOrders"
             >
-              歷史訂單（{{ orderHistory.length }}）
+              Orders ({{ orderHistory.length }})
             </button>
           </nav>
         </div>
@@ -398,44 +401,44 @@ function simulatePaymentSuccess() {
               :class="{ active: currentStep === 'cart', done: currentStep !== 'cart' }"
               @click="openCart"
             >
-              01 購物車
+              01 Cart
             </button>
             <span class="step-divider">›</span>
             <span
               class="step"
               :class="{ active: currentStep === 'checkout', done: currentStep === 'confirmed' }"
             >
-              02 結帳
+              02 Checkout
             </span>
             <span class="step-divider">›</span>
             <span class="step" :class="{ active: currentStep === 'confirmed' }">
-              03 訂單成立
+              03 Order & Payment
             </span>
           </div>
           <div v-else class="cart-pill-summary">
-            {{ cartItems.length }} 項 / {{ cartTotalBoxes }} 箱
+            {{ cartItems.length }} {{ cartItems.length === 1 ? 'item' : 'items' }} / {{ cartTotalBoxes }} {{ cartTotalBoxes === 1 ? 'case' : 'cases' }}
           </div>
 
           <span class="header-sep">|</span>
 
           <template v-if="isLoggedIn && currentCompany">
             <span class="logged-in-pill">
-              已登入・{{ currentCompany.companyName }}（{{ currentCompany.taxId }}）
+              Signed in · {{ currentCompany.companyName }} ({{ currentCompany.taxId }})
             </span>
             <button type="button" class="account-ghost-btn" @click="handleLogout">
-              登出
+              Sign Out
             </button>
           </template>
 
           <template v-else>
-            <span class="guest-pill">尚未登入</span>
+            <span class="guest-pill">Not Signed In</span>
             <button
               type="button"
               class="login-action-btn"
               :class="{ active: activeTab === 'login' }"
               @click="openLogin"
             >
-              企業登入 / 開通
+              Sign In / Tax ID Setup
             </button>
           </template>
         </div>
@@ -448,19 +451,19 @@ function simulatePaymentSuccess() {
     >
       <div class="promo-inner">
         <div class="promo-text">
-          <strong class="promo-highlight">Northwind 商業貨運</strong>
+          <strong class="promo-highlight">Northwind Commercial Freight</strong>
           <span v-if="remainingForFreeShipping > 0">
-            常溫再採購 <strong>{{ formatTWD(remainingForFreeShipping) }}</strong> 享常溫免運（滿 {{ formatTWD(ambientFreeThreshold) }}）
+            Add <strong>{{ formatTWD(remainingForFreeShipping) }}</strong> in ambient items for free ambient freight (threshold: {{ formatTWD(ambientFreeThreshold) }})
           </span>
           <span v-else class="success-text">
-            ✓ 已達常溫商業貨運免運門檻（{{ formatTWD(ambientFreeThreshold) }}）
+            ✓ Free ambient freight unlocked ({{ formatTWD(ambientFreeThreshold) }}+)
           </span>
           <span class="sep">|</span>
           <span v-if="totalBoxes < 10">
-            全單滿 <strong>10 箱</strong> 享量販折抵 <strong>NT$ 800</strong>（目前 {{ totalBoxes }} 箱）
+            Order <strong>10+ cases</strong> for <strong>NT$ 800</strong> bulk discount (currently {{ totalBoxes }} {{ totalBoxes === 1 ? 'case' : 'cases' }})
           </span>
           <span v-else class="success-text">
-            ✓ 已享滿 10 箱量販折抵 NT$ 800（目前 {{ totalBoxes }} 箱）
+            ✓ NT$ 800 bulk discount applied on 10+ cases (currently {{ totalBoxes }} cases)
           </span>
         </div>
         <div class="progress-track">
@@ -488,136 +491,136 @@ function simulatePaymentSuccess() {
           >
             {{
               createdOrder.status === 'PENDING_PAYMENT'
-                ? '待付款（等待第三方金流回傳）'
-                : '已付款／待出貨'
+                ? 'Pending Payment (Awaiting Gateway Callback)'
+                : 'Paid / Ready to Ship'
             }}
           </span>
-          <span class="order-time">成立時間：{{ createdOrder.submittedAt }}</span>
+          <span class="order-time">Created: {{ createdOrder.submittedAt }}</span>
         </div>
 
         <h2 class="confirmed-heading">
           {{
             createdOrder.status === 'PENDING_PAYMENT'
-              ? `採購單 ${createdOrder.orderNo} 已成立，請完成對應之企業付款流程`
-              : `已確認付款入帳，採購單 ${createdOrder.orderNo} 進入「已付款／待出貨」`
+              ? `Purchase Order ${createdOrder.orderNo} created — complete your payment step`
+              : `Payment confirmed — Purchase Order ${createdOrder.orderNo} is now Paid / Ready to Ship`
           }}
         </h2>
         <p class="confirmed-sub">
           {{
             createdOrder.status === 'PENDING_PAYMENT'
-              ? '系統已建立正式採購單並保留庫存，請依您選擇的支付方式完成付款或額度核准，金流回傳後將自動更新為「已付款／待出貨」。'
-              : `核銷時間：${createdOrder.paidAt}（金流序號：${createdOrder.gatewayTradeNo}），電子發票將於出貨後開立。`
+              ? 'Your purchase order is recorded and inventory is reserved. Complete payment or credit approval below to transition to Paid / Ready to Ship.'
+              : `Settled at ${createdOrder.paidAt} (Gateway Ref: ${createdOrder.gatewayTradeNo}). E-invoice will be issued upon shipment.`
           }}
         </p>
 
         <div v-if="createdOrder.paymentMethodId === 'gateway-card'" class="gateway-box">
           <div class="gateway-header">
             <div>
-              <div class="gateway-label">第三方商務金流收銀台（信用卡／網路轉帳）</div>
-              <div class="gateway-title">外部加密金流結帳視窗</div>
+              <div class="gateway-label">Third-Party Commercial Gateway (Corporate Card / Online Transfer)</div>
+              <div class="gateway-title">External Encrypted Checkout Session</div>
             </div>
             <div class="gateway-amount">
-              <span>應付含稅總額</span>
+              <span>Amount Due (incl. tax)</span>
               <strong>{{ formatTWD(createdOrder.grandTotal) }}</strong>
             </div>
           </div>
           <p class="mode-note">
-            將帶入訂單編號 <strong>{{ createdOrder.orderNo }}</strong> 與統編 <strong>{{ createdOrder.taxId }}</strong> 跳轉至第三方商務收銀台完成刷卡或網銀轉帳。
+            Passing Order No. <strong>{{ createdOrder.orderNo }}</strong> and Tax ID <strong>{{ createdOrder.taxId }}</strong> to the commercial payment gateway.
           </p>
           <div v-if="createdOrder.status === 'PENDING_PAYMENT'" class="gateway-actions">
             <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
-              前往第三方金流付款（{{ formatTWD(createdOrder.grandTotal) }}）
+              Proceed to Gateway Payment ({{ formatTWD(createdOrder.grandTotal) }})
             </button>
             <button type="button" class="secondary-btn" @click="openOrders">
-              查看歷史訂單
+              View Order History
             </button>
           </div>
           <div v-else class="paid-banner">
-            ✓ 第三方商務金流已回傳付款成功，訂單狀態已更新為「已付款／待出貨」。
+            ✓ Payment callback received. Order status is now Paid / Ready to Ship.
           </div>
         </div>
 
         <div v-else-if="createdOrder.paymentMethodId === 'virtual-account'" class="gateway-box">
           <div class="gateway-header">
             <div>
-              <div class="gateway-label">企業專屬虛擬帳號匯款單</div>
-              <div class="gateway-title">請由公司網銀或 ATM 轉帳至專屬帳號</div>
+              <div class="gateway-label">Dedicated Corporate Virtual Account</div>
+              <div class="gateway-title">Transfer via Corporate Online Banking or ATM</div>
             </div>
             <div class="gateway-amount">
-              <span>應匯含稅金額</span>
+              <span>Transfer Amount (incl. tax)</span>
               <strong>{{ formatTWD(createdOrder.grandTotal) }}</strong>
             </div>
           </div>
           <div class="va-info">
-            <div>收款銀行代號與戶名：<strong>808 合作銀行・Northwind 企業代收專戶</strong></div>
-            <div>專屬虛擬帳號：<strong class="mono-acc">{{ createdOrder.virtualAccount }}</strong></div>
-            <div>對帳識別資訊：統編 <strong>{{ createdOrder.taxId }}</strong> ／ PO 單號 <strong>{{ createdOrder.poNumber || '無' }}</strong></div>
+            <div>Receiving Bank & Account Name: <strong>808 Cooperative Bank · Northwind B2B Collection</strong></div>
+            <div>Dedicated Virtual Account: <strong class="mono-acc">{{ createdOrder.virtualAccount }}</strong></div>
+            <div>Reconciliation Reference: Tax ID <strong>{{ createdOrder.taxId }}</strong> / PO <strong>{{ createdOrder.poNumber || 'N/A' }}</strong></div>
           </div>
           <div v-if="createdOrder.status === 'PENDING_PAYMENT'" class="gateway-actions">
             <button type="button" class="secondary-btn" @click="copyVirtualAccount(createdOrder.virtualAccount)">
-              {{ copiedAccount ? '✓ 已複製虛擬帳號' : '複製專屬虛擬帳號' }}
+              {{ copiedAccount ? '✓ Copied Virtual Account' : 'Copy Virtual Account' }}
             </button>
             <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
-              模擬銀行入帳回傳（更新為已付款）
+              Simulate Bank Settlement (Mark as Paid)
             </button>
             <button type="button" class="secondary-btn" @click="openOrders">
-              查看歷史訂單
+              View Order History
             </button>
           </div>
           <div v-else class="paid-banner">
-            ✓ 已收到專屬虛擬帳號入帳通知，訂單狀態已更新為「已付款／待出貨」。
+            ✓ Virtual account settlement confirmed. Order status is now Paid / Ready to Ship.
           </div>
         </div>
 
         <div v-else class="gateway-box">
           <div class="gateway-header">
             <div>
-              <div class="gateway-label">B2B 企業先買後付（30 天帳期・免事前紙本合約）</div>
-              <div class="gateway-title">第三方商業信用即時核額</div>
+              <div class="gateway-label">B2B Buy Now, Pay Later (Net 30 · No Prior Paper Contract)</div>
+              <div class="gateway-title">Instant Commercial Credit Check</div>
             </div>
             <div class="gateway-amount">
-              <span>本次帳期核銷金額</span>
+              <span>Net-30 Settlement Amount</span>
               <strong>{{ formatTWD(createdOrder.grandTotal) }}</strong>
             </div>
           </div>
           <div class="va-info">
-            <div>審核企業統編：<strong>{{ createdOrder.taxId }}</strong>（{{ createdOrder.companyName }}）</div>
-            <div>合作金流額度狀態：<strong>{{ createdOrder.bnplCreditLimit }}</strong></div>
-            <div>付款期限：依開立發票日起算 <strong>30 天內</strong>由第三方帳單請款</div>
+            <div>Entity Evaluated: <strong>{{ createdOrder.taxId }}</strong> ({{ createdOrder.companyName }})</div>
+            <div>Credit Status: <strong>{{ createdOrder.bnplCreditLimit }}</strong></div>
+            <div>Payment Terms: Billed by partner gateway within <strong>30 days</strong> of invoice date</div>
           </div>
           <div v-if="createdOrder.status === 'PENDING_PAYMENT'" class="gateway-actions">
             <button type="button" class="primary-btn checkout-btn" @click="simulatePaymentSuccess">
-              送出統編進行即時額度核准
+              Submit Tax ID for Instant Credit Approval
             </button>
             <button type="button" class="secondary-btn" @click="openOrders">
-              查看歷史訂單
+              View Order History
             </button>
           </div>
           <div v-else class="paid-banner">
-            ✓ 第三方金流已完成統編額度核准（30 天帳期生效），訂單狀態已更新為「已付款／待出貨」。
+            ✓ Instant Net-30 credit approved. Order status is now Paid / Ready to Ship.
           </div>
         </div>
 
         <div class="confirmed-grid">
           <div class="info-block">
-            <h3>買受人與發票資訊</h3>
-            <p>公司名稱：{{ createdOrder.companyName }}</p>
-            <p>統一編號：{{ createdOrder.taxId }}</p>
-            <p>內部採購單號（PO）：{{ createdOrder.poNumber || '未填寫' }}</p>
+            <h3>Buyer & Invoice Details</h3>
+            <p>Company: {{ createdOrder.companyName }}</p>
+            <p>Tax ID: {{ createdOrder.taxId }}</p>
+            <p>Internal PO No.: {{ createdOrder.poNumber || 'Not provided' }}</p>
           </div>
           <div class="info-block">
-            <h3>商業貨運與收貨窗口</h3>
-            <p>寄送方式：{{ createdOrder.shippingTitle }}</p>
-            <p>收貨人：{{ createdOrder.contactName }}（{{ createdOrder.phone }}）</p>
-            <p>收貨地址：{{ createdOrder.address }}</p>
+            <h3>Freight & Receiving Window</h3>
+            <p>Shipping: {{ createdOrder.shippingTitle }}</p>
+            <p>Contact: {{ createdOrder.contactName }} ({{ createdOrder.phone }})</p>
+            <p>Address: {{ createdOrder.address }}</p>
           </div>
         </div>
 
         <div class="confirmed-items">
-          <h3>採購商品明細（{{ createdOrder.items.length }} 項 / 共 {{ createdOrder.totalBoxes }} 箱）</h3>
+          <h3>Order Line Items ({{ createdOrder.items.length }} {{ createdOrder.items.length === 1 ? 'item' : 'items' }} / {{ createdOrder.totalBoxes }} {{ createdOrder.totalBoxes === 1 ? 'case' : 'cases' }})</h3>
           <div v-for="item in createdOrder.items" :key="item.id" class="confirmed-item-row">
-            <span>[{{ item.tempLabel }}] {{ item.name }}</span>
-            <span>{{ item.qty }} 箱 × {{ formatTWD(item.unitPrice) }}</span>
+            <span>[{{ getTempLabel(item) }}] {{ item.name }}</span>
+            <span>{{ item.qty }} {{ item.qty === 1 ? 'case' : 'cases' }} × {{ formatTWD(item.unitPrice) }}</span>
             <strong>{{ formatTWD(item.unitPrice * item.qty) }}</strong>
           </div>
         </div>
@@ -630,13 +633,13 @@ function simulatePaymentSuccess() {
           <div class="card-header">
             <label class="checkbox-label">
               <input type="checkbox" v-model="allSelected" class="item-check" />
-              <span>全選採購商品（已選 {{ selectedItems.length }} / {{ cartItems.length }} 項）</span>
+              <span>Select All ({{ selectedItems.length }} / {{ cartItems.length }} {{ cartItems.length === 1 ? 'item' : 'items' }})</span>
             </label>
-            <span class="box-summary">已選合計 {{ totalBoxes }} 箱（含低溫 {{ coldBoxes }} 箱）</span>
+            <span class="box-summary">Selected: {{ totalBoxes }} {{ totalBoxes === 1 ? 'case' : 'cases' }} ({{ coldBoxes }} cold)</span>
           </div>
 
           <div v-if="cartItems.length === 0" class="empty-cart">
-            目前購物車內沒有採購商品，請前往「採購目錄」挑選整箱商品。
+            Your cart is empty. Browse the Catalog to add wholesale cases.
           </div>
 
           <div v-else class="item-list">
@@ -658,9 +661,9 @@ function simulatePaymentSuccess() {
                     class="badge-temp"
                     :class="item.tempZone === 'ambient' ? 'temp-ambient' : 'temp-cold'"
                   >
-                    {{ item.tempLabel }}
+                    {{ getTempLabel(item) }}
                   </span>
-                  <span class="badge-delivery">{{ item.badge }}</span>
+                  <span v-if="item.badge" class="badge-delivery">{{ item.badge }}</span>
                   <span class="sku-code">{{ item.sku }}</span>
                 </div>
                 <h3 class="item-name">{{ item.name }}</h3>
@@ -677,14 +680,14 @@ function simulatePaymentSuccess() {
                   >
                     −
                   </button>
-                  <span class="qty-value">{{ item.qty }} 箱</span>
-                  <button type="button" class="qty-btn" @click="updateQty(item, 1)">＋</button>
+                  <span class="qty-value">{{ item.qty }} {{ item.qty === 1 ? 'case' : 'cases' }}</span>
+                  <button type="button" class="qty-btn" @click="updateQty(item, 1)">+</button>
                 </div>
 
                 <div class="price-col">
                   <div class="line-total">{{ formatTWD(item.unitPrice * item.qty) }}</div>
-                  <div class="unit-price">{{ formatTWD(item.unitPrice) }} / 箱</div>
-                  <button type="button" class="remove-link" @click="removeItem(item.id)">移除</button>
+                  <div class="unit-price">{{ formatTWD(item.unitPrice) }} / case</div>
+                  <button type="button" class="remove-link" @click="removeItem(item.id)">Remove</button>
                 </div>
               </div>
             </div>
@@ -696,11 +699,11 @@ function simulatePaymentSuccess() {
         <section class="card">
           <div class="card-header">
             <div>
-              <h2 class="section-title">確認採購商品明細（{{ selectedItems.length }} 項 / {{ totalBoxes }} 箱）</h2>
-              <p class="sub-hint">品項與箱數已鎖定，如需變更請返回購物車調整</p>
+              <h2 class="section-title">Review Order Items ({{ selectedItems.length }} {{ selectedItems.length === 1 ? 'item' : 'items' }} / {{ totalBoxes }} {{ totalBoxes === 1 ? 'case' : 'cases' }})</h2>
+              <p class="sub-hint">Items and quantities are locked here; return to Cart to make changes</p>
             </div>
             <button type="button" class="back-link-btn" @click="openCart">
-              ← 返回修改購物車
+              ← Edit Cart
             </button>
           </div>
 
@@ -715,18 +718,18 @@ function simulatePaymentSuccess() {
                     class="badge-temp"
                     :class="item.tempZone === 'ambient' ? 'temp-ambient' : 'temp-cold'"
                   >
-                    {{ item.tempLabel }}
+                    {{ getTempLabel(item) }}
                   </span>
-                  <span class="badge-delivery">{{ item.badge }}</span>
+                  <span v-if="item.badge" class="badge-delivery">{{ item.badge }}</span>
                   <span class="sku-code">{{ item.sku }}</span>
                 </div>
                 <h3 class="item-name">{{ item.name }}</h3>
                 <p class="item-spec">{{ item.spec }}</p>
               </div>
-              <div class="readonly-qty">{{ item.qty }} 箱</div>
+              <div class="readonly-qty">{{ item.qty }} {{ item.qty === 1 ? 'case' : 'cases' }}</div>
               <div class="price-col">
                 <div class="line-total">{{ formatTWD(item.unitPrice * item.qty) }}</div>
-                <div class="unit-price">{{ formatTWD(item.unitPrice) }} / 箱</div>
+                <div class="unit-price">{{ formatTWD(item.unitPrice) }} / case</div>
               </div>
             </div>
           </div>
@@ -734,8 +737,8 @@ function simulatePaymentSuccess() {
 
         <section class="card">
           <div class="section-header-row">
-            <h2 class="section-title">企業收貨與統一編號資訊</h2>
-            <span class="req-legend"><span class="req-star">*</span> 為必填欄位</span>
+            <h2 class="section-title">Company Delivery & Tax ID Information</h2>
+            <span class="req-legend"><span class="req-star">*</span> Required field</span>
           </div>
 
           <div v-if="validationSummary" class="validation-alert">
@@ -744,30 +747,30 @@ function simulatePaymentSuccess() {
 
           <div class="form-grid">
             <div class="form-field" :class="{ 'has-error': fieldErrors.companyName }">
-              <label>公司名稱（買受人）<span class="req-star">*</span></label>
+              <label>Company Name (Buyer) <span class="req-star">*</span></label>
               <input
                 v-model="buyerInfo.companyName"
                 type="text"
-                placeholder="請輸入公司全銜"
+                placeholder="Enter full legal company name"
                 @input="clearFieldError('companyName')"
               />
               <span v-if="fieldErrors.companyName" class="field-error">{{ fieldErrors.companyName }}</span>
             </div>
 
             <div class="form-field" :class="{ 'has-error': fieldErrors.taxId }">
-              <label>統一編號<span class="req-star">*</span></label>
+              <label>Tax ID <span class="req-star">*</span></label>
               <input
                 v-model="buyerInfo.taxId"
                 type="text"
                 maxlength="8"
-                placeholder="8 碼統編"
+                placeholder="8-digit Tax ID"
                 @input="clearFieldError('taxId')"
               />
               <span v-if="fieldErrors.taxId" class="field-error">{{ fieldErrors.taxId }}</span>
             </div>
 
             <div class="form-field" :class="{ 'has-error': fieldErrors.contactName }">
-              <label>採購聯絡人<span class="req-star">*</span></label>
+              <label>Buyer Contact <span class="req-star">*</span></label>
               <input
                 v-model="buyerInfo.contactName"
                 type="text"
@@ -777,7 +780,7 @@ function simulatePaymentSuccess() {
             </div>
 
             <div class="form-field" :class="{ 'has-error': fieldErrors.phone }">
-              <label>聯絡電話<span class="req-star">*</span></label>
+              <label>Phone Number <span class="req-star">*</span></label>
               <input
                 v-model="buyerInfo.phone"
                 type="text"
@@ -787,7 +790,7 @@ function simulatePaymentSuccess() {
             </div>
 
             <div class="form-field full-span" :class="{ 'has-error': fieldErrors.address }">
-              <label>企業收貨地址<span class="req-star">*</span></label>
+              <label>Delivery Address <span class="req-star">*</span></label>
               <input
                 v-model="buyerInfo.address"
                 type="text"
@@ -797,32 +800,32 @@ function simulatePaymentSuccess() {
             </div>
 
             <div class="form-field">
-              <label>內部採購單號（PO / 驗收編號）<span class="opt-tag">（選填）</span></label>
+              <label>Internal PO Number <span class="opt-tag">(Optional)</span></label>
               <input
                 v-model="buyerInfo.poNumber"
                 type="text"
-                placeholder="若公司有內部編號可填寫"
+                placeholder="Optional internal PO or receiving reference"
               />
             </div>
 
             <div class="form-field" :class="{ 'has-error': fieldErrors.invoiceType }">
-              <label>發票開立方式<span class="req-star">*</span></label>
+              <label>Invoice Type <span class="req-star">*</span></label>
               <select
                 v-model="buyerInfo.invoiceType"
                 @change="clearFieldError('invoiceType')"
               >
-                <option value="triplicate">三聯式電子發票（附統編）</option>
-                <option value="b2b-carrier">企業電子發票載具</option>
+                <option value="triplicate">Triplicate E-Invoice (with Tax ID)</option>
+                <option value="b2b-carrier">Corporate E-Invoice Carrier</option>
               </select>
               <span v-if="fieldErrors.invoiceType" class="field-error">{{ fieldErrors.invoiceType }}</span>
             </div>
 
             <div class="form-field full-span">
-              <label>倉儲 / 卸貨備註<span class="opt-tag">（選填）</span></label>
+              <label>Warehouse / Receiving Notes <span class="opt-tag">(Optional)</span></label>
               <input
                 v-model="buyerInfo.note"
                 type="text"
-                placeholder="例如：貨梯時段、聯絡窗口提醒（無特殊需求可留空）"
+                placeholder="e.g., freight elevator hours, dock contact instructions"
               />
             </div>
           </div>
@@ -830,14 +833,14 @@ function simulatePaymentSuccess() {
 
         <section class="card">
           <div class="section-header-row">
-            <h2 class="section-title">寄送方式（商業貨運與溫層配送）</h2>
+            <h2 class="section-title">Shipping Method (Freight & Temperature Zone)</h2>
             <span class="shipping-summary-pill">
-              目前共 {{ totalBoxes }} 箱（含低溫 {{ coldBoxes }} 箱）
+              {{ totalBoxes }} {{ totalBoxes === 1 ? 'case' : 'cases' }} selected ({{ coldBoxes }} cold)
             </span>
           </div>
 
           <div v-if="coldBoxes > 0 && buyerInfo.shippingMethod !== 'cold-chain'" class="cold-warning">
-            提醒：本次採購包含 <strong>{{ coldBoxes }} 箱</strong>冷藏／冷凍商品，依冷鏈規範建議選用「低溫冷鏈貨運」以維持溫層控管。
+            Notice: Your selection includes <strong>{{ coldBoxes }} {{ coldBoxes === 1 ? 'case' : 'cases' }}</strong> of chilled/frozen items. Cold-Chain Freight is recommended to maintain temperature control.
           </div>
 
           <div class="option-group">
@@ -855,7 +858,7 @@ function simulatePaymentSuccess() {
               </div>
               <div class="shipping-fee-col">
                 <span class="fee-amount" :class="{ free: opt.fee === 0 }">
-                  {{ opt.fee === 0 ? '免運費' : formatTWD(opt.fee) }}
+                  {{ opt.fee === 0 ? 'Free' : formatTWD(opt.fee) }}
                 </span>
               </div>
             </label>
@@ -864,8 +867,8 @@ function simulatePaymentSuccess() {
 
         <section class="card">
           <div class="section-header-row">
-            <h2 class="section-title">支付管道（送出採購單後進入對應付款流程）</h2>
-            <span class="req-legend">委託第三方商務金流託管處理</span>
+            <h2 class="section-title">Payment Method</h2>
+            <span class="req-legend">Handled via partner commercial payment gateway</span>
           </div>
 
           <div class="option-group">
@@ -888,44 +891,44 @@ function simulatePaymentSuccess() {
       <aside class="right-column">
         <div class="summary-card">
           <h2 class="summary-title">
-            {{ currentStep === 'cart' ? '採購試算摘要' : '結帳金額明細' }}
+            {{ currentStep === 'cart' ? 'Order Estimate' : 'Order Summary' }}
           </h2>
 
           <div class="summary-row">
-            <span>選取商品（{{ selectedItems.length }} 項 / {{ totalBoxes }} 箱）</span>
+            <span>Selected ({{ selectedItems.length }} {{ selectedItems.length === 1 ? 'item' : 'items' }} / {{ totalBoxes }} {{ totalBoxes === 1 ? 'case' : 'cases' }})</span>
             <span>{{ formatTWD(subtotalBeforeTax) }}</span>
           </div>
 
           <div class="summary-row">
-            <span>企業量販折抵</span>
+            <span>Bulk Case Discount</span>
             <span :class="{ discount: bulkDiscount > 0 }">
               {{ bulkDiscount > 0 ? `−${formatTWD(bulkDiscount)}` : 'NT$ 0' }}
             </span>
           </div>
 
           <div class="summary-row">
-            <span>{{ activeShippingOption.title.split('（')[0] }}運費</span>
+            <span>{{ activeShippingOption.title.split(' (')[0] }}</span>
             <span :class="{ free: shippingFee === 0 && selectedItems.length > 0 }">
-              {{ shippingFee === 0 && selectedItems.length > 0 ? '免運費' : formatTWD(shippingFee) }}
+              {{ shippingFee === 0 && selectedItems.length > 0 ? 'Free' : formatTWD(shippingFee) }}
             </span>
           </div>
 
           <div class="summary-row">
-            <span>營業稅（5%）</span>
+            <span>VAT (5%)</span>
             <span>{{ formatTWD(taxAmount) }}</span>
           </div>
 
           <hr class="divider" />
 
           <div class="total-row">
-            <span>應付總金額（含稅）</span>
+            <span>Total (incl. VAT)</span>
             <strong class="grand-total">{{ formatTWD(grandTotal) }}</strong>
           </div>
 
           <div v-if="currentStep === 'checkout'" class="invoice-preview">
-            <div>買受人：{{ buyerInfo.companyName || '—' }}（{{ buyerInfo.taxId || '—' }}）</div>
-            <div>配送：{{ activeShippingOption.title }}</div>
-            <div>金流：{{ activePaymentOption.title }}</div>
+            <div>Buyer: {{ buyerInfo.companyName || '—' }} ({{ buyerInfo.taxId || '—' }})</div>
+            <div>Shipping: {{ activeShippingOption.title }}</div>
+            <div>Payment: {{ activePaymentOption.title }}</div>
           </div>
 
           <button
@@ -935,7 +938,7 @@ function simulatePaymentSuccess() {
             :disabled="selectedItems.length === 0"
             @click="goToCheckout"
           >
-            前往企業結帳（{{ selectedItems.length }} 項）
+            Proceed to Checkout ({{ selectedItems.length }} {{ selectedItems.length === 1 ? 'item' : 'items' }})
           </button>
 
           <template v-else>
@@ -945,18 +948,18 @@ function simulatePaymentSuccess() {
               :disabled="selectedItems.length === 0"
               @click="submitB2BOrder"
             >
-              成立採購單並前往付款（{{ formatTWD(grandTotal) }}）
+              Place Order & Pay ({{ formatTWD(grandTotal) }})
             </button>
             <button type="button" class="secondary-btn full mt-8" @click="openCart">
-              返回修改購物車
+              ← Edit Cart
             </button>
           </template>
 
           <p class="disclaimer">
             {{
               currentStep === 'cart'
-                ? '下一步將填寫企業收貨地址、統一編號、寄送與金流管道。'
-                : '送出後將成立「待付款」採購單，並依所選金流管道進入付款步驟。'
+                ? 'Next step: enter company delivery address, Tax ID, shipping method, and payment option.'
+                : 'Submitting creates a Pending Payment order and opens the corresponding payment step.'
             }}
           </p>
         </div>
@@ -986,7 +989,7 @@ function simulatePaymentSuccess() {
   width: 100%;
   background-color: #f3f5f8;
   color: #1c222b;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans TC', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   padding-bottom: 56px;
 }
 
@@ -1616,7 +1619,7 @@ function simulatePaymentSuccess() {
 }
 
 .qty-value {
-  min-width: 48px;
+  min-width: 58px;
   text-align: center;
   font-size: 13px;
   font-weight: 600;

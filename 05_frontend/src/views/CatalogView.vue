@@ -1,14 +1,17 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { fetchProducts } from '../api/client'
 import {
-  categories,
-  catalogProducts,
   cartItems,
   addProductToCart,
   formatTWD
 } from '../data/mockData'
 
 const emit = defineEmits(['go-cart'])
+
+const products = ref([])
+const loading = ref(false)
+const errorMsg = ref('')
 
 const selectedCategory = ref('all')
 const selectedTemp = ref('all')
@@ -17,22 +20,56 @@ const qtyDrafts = ref({})
 const recentlyAddedId = ref('')
 
 const tempFilters = [
-  { id: 'all', label: '全部溫層' },
-  { id: 'ambient', label: '常溫' },
-  { id: 'chilled', label: '冷藏 0–7°C' },
-  { id: 'frozen', label: '冷凍 -18°C' }
+  { id: 'all', label: 'All Zones' },
+  { id: 'ambient', label: 'Ambient' },
+  { id: 'chilled', label: 'Chilled (0–7°C)' },
+  { id: 'frozen', label: 'Frozen (-18°C)' }
 ]
+
+const tempLabelMap = {
+  ambient: 'Ambient',
+  chilled: 'Chilled (0–7°C)',
+  frozen: 'Frozen (-18°C)'
+}
+
+function getTempLabel(product) {
+  return product.tempLabel || tempLabelMap[product.tempZone] || 'Ambient'
+}
+
+const categories = computed(() => {
+  const uniqueCats = [...new Set(products.value.map((p) => p.category).filter(Boolean))]
+  return [
+    { id: 'all', label: 'All Categories' },
+    ...uniqueCats.map((cat) => ({ id: cat, label: cat }))
+  ]
+})
+
+async function loadProducts() {
+  loading.value = true
+  errorMsg.value = ''
+  try {
+    products.value = await fetchProducts()
+  } catch (err) {
+    errorMsg.value = err.message || 'Failed to load products.'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  loadProducts()
+})
 
 const filteredProducts = computed(() => {
   const kw = searchText.value.trim().toLowerCase()
-  return catalogProducts.filter((p) => {
+  return products.value.filter((p) => {
     const matchCat = selectedCategory.value === 'all' || p.category === selectedCategory.value
     const matchTemp = selectedTemp.value === 'all' || p.tempZone === selectedTemp.value
     const matchKw =
       !kw ||
-      p.name.toLowerCase().includes(kw) ||
-      p.sku.toLowerCase().includes(kw) ||
-      p.spec.toLowerCase().includes(kw)
+      (p.name || '').toLowerCase().includes(kw) ||
+      (p.sku || '').toLowerCase().includes(kw) ||
+      (p.spec || '').toLowerCase().includes(kw)
     return matchCat && matchTemp && matchKw
   })
 })
@@ -67,10 +104,10 @@ function resetFilters() {
 
 <template>
   <main class="catalog-container">
-    <!-- 左側分類與溫層篩選欄 -->
+    <!-- Left Category & Temperature Filter Sidebar -->
     <aside class="filter-sidebar">
       <div class="filter-card">
-        <h2 class="filter-title">商品分類</h2>
+        <h2 class="filter-title">Categories</h2>
         <ul class="cat-list">
           <li v-for="cat in categories" :key="cat.id">
             <button
@@ -86,7 +123,7 @@ function resetFilters() {
       </div>
 
       <div class="filter-card">
-        <h2 class="filter-title">配送溫層</h2>
+        <h2 class="filter-title">Temperature Zone</h2>
         <div class="temp-chip-group">
           <button
             v-for="t in tempFilters"
@@ -100,23 +137,23 @@ function resetFilters() {
           </button>
         </div>
         <p class="filter-hint">
-          冷藏／冷凍品項不與常溫混箱，建議搭配低溫冷鏈貨運。
+          Chilled/frozen items are packed separately from ambient items. Cold-chain freight is recommended.
         </p>
       </div>
     </aside>
 
-    <!-- 右側整箱批發商品列表 -->
+    <!-- Right Wholesale Case Product Grid -->
     <section class="catalog-main">
       <div class="toolbar-card">
         <div class="toolbar-top">
           <div>
-            <h2 class="catalog-heading">企業整箱批發目錄</h2>
+            <h2 class="catalog-heading">B2B Wholesale Case Catalog</h2>
             <p class="catalog-sub">
-              共顯示 <strong>{{ filteredProducts.length }}</strong> 項整箱商品 · 單筆滿 10 箱享量販折抵 NT$ 800
+              Showing <strong>{{ filteredProducts.length }}</strong> wholesale items · NT$ 800 bulk discount on orders of 10+ cases
             </p>
           </div>
           <button type="button" class="primary-btn" @click="emit('go-cart')">
-            前往採購購物車（{{ cartItems.length }} 項）
+            Go to Cart ({{ cartItems.length }} {{ cartItems.length === 1 ? 'item' : 'items' }})
           </button>
         </div>
 
@@ -125,7 +162,7 @@ function resetFilters() {
             v-model="searchText"
             type="text"
             class="search-input"
-            placeholder="搜尋品名、SKU 編號或整箱規格（例如：咖啡豆、鮮奶油、SKU-51903）..."
+            placeholder="Search by product name, SKU, or case spec (e.g., Chai, Chang, SKU-00001)..."
           />
           <button
             v-if="selectedCategory !== 'all' || selectedTemp !== 'all' || searchText"
@@ -133,13 +170,21 @@ function resetFilters() {
             class="reset-btn"
             @click="resetFilters"
           >
-            清除篩選
+            Clear Filters
           </button>
         </div>
       </div>
 
-      <div v-if="filteredProducts.length === 0" class="empty-box">
-        找不到符合條件的批發商品，請調整分類、溫層或關鍵字。
+      <div v-if="loading" class="empty-box">
+        Loading wholesale catalog from database...
+      </div>
+
+      <div v-else-if="errorMsg" class="empty-box">
+        Failed to load products: {{ errorMsg }}
+      </div>
+
+      <div v-else-if="filteredProducts.length === 0" class="empty-box">
+        No wholesale products match your current filters. Try adjusting the category, temperature zone, or search keyword.
       </div>
 
       <div v-else class="product-grid">
@@ -149,9 +194,9 @@ function resetFilters() {
               class="badge-temp"
               :class="product.tempZone === 'ambient' ? 'temp-ambient' : 'temp-cold'"
             >
-              {{ product.tempLabel }}
+              {{ getTempLabel(product) }}
             </span>
-            <span class="badge-tag">{{ product.badge }}</span>
+            <span v-if="product.badge" class="badge-tag">{{ product.badge }}</span>
             <span class="sku-label">{{ product.sku }}</span>
           </div>
 
@@ -160,14 +205,14 @@ function resetFilters() {
 
           <div class="price-box">
             <div class="wholesale-price">{{ formatTWD(product.unitPrice) }}</div>
-            <div class="per-box">/ 箱（未稅批發價）</div>
+            <div class="per-box">/ case (excl. tax)</div>
           </div>
 
           <div class="in-cart-status">
             <span v-if="getInCartQty(product.id) > 0" class="in-cart-badge">
-              購物車已加入 {{ getInCartQty(product.id) }} 箱
+              In cart: {{ getInCartQty(product.id) }} {{ getInCartQty(product.id) === 1 ? 'case' : 'cases' }}
             </span>
-            <span v-else class="no-cart-text">尚未加入購物車</span>
+            <span v-else class="no-cart-text">Not in cart</span>
           </div>
 
           <div class="card-footer-actions">
@@ -180,9 +225,9 @@ function resetFilters() {
               >
                 −
               </button>
-              <span class="step-q-val">{{ getDraftQty(product.id) }} 箱</span>
+              <span class="step-q-val">{{ getDraftQty(product.id) }} {{ getDraftQty(product.id) === 1 ? 'case' : 'cases' }}</span>
               <button type="button" class="step-q-btn" @click="stepDraftQty(product.id, 1)">
-                ＋
+                +
               </button>
             </div>
 
@@ -192,7 +237,7 @@ function resetFilters() {
               :class="{ added: recentlyAddedId === product.id }"
               @click="handleAdd(product)"
             >
-              {{ recentlyAddedId === product.id ? '✓ 已加入購物車' : '加入採購車' }}
+              {{ recentlyAddedId === product.id ? '✓ Added to Cart' : 'Add to Cart' }}
             </button>
           </div>
         </article>
@@ -496,7 +541,7 @@ function resetFilters() {
 }
 
 .step-q-val {
-  min-width: 46px;
+  min-width: 58px;
   text-align: center;
   font-size: 13px;
   font-weight: 600;

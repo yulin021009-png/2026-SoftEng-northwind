@@ -3,10 +3,10 @@ import { ref } from 'vue'
 
 const emit = defineEmits(['login-success'])
 
-// 登入模式：'existing' (既有企業帳號登入) | 'register' (初次採購・統編開通)
+// Auth mode: 'existing' (Existing Enterprise Login) | 'register' (First-Time Buyer · Tax ID Onboarding)
 const authMode = ref('existing')
 
-// 步驟：'email' (輸入企業信箱) | 'otp' (輸入驗證碼與企業資料)
+// Step: 'email' (Enter Work Email) | 'otp' (Enter OTP & Company Info)
 const step = ref('email')
 
 const email = ref('buyer@northwind-dining.com.tw')
@@ -14,7 +14,7 @@ const otpCode = ref('')
 const sentDemoOtp = ref('')
 const errorMsg = ref('')
 
-// 初次採購開通表單
+// First-time buyer onboarding form
 const onboardingForm = ref({
   companyName: '',
   taxId: '',
@@ -23,21 +23,21 @@ const onboardingForm = ref({
   address: ''
 })
 
-// 預設既有企業測試帳號
+// Default preset enterprise account
 const presetAccount = {
   email: 'buyer@northwind-dining.com.tw',
-  companyName: '北風連鎖餐飲股份有限公司',
+  companyName: 'Northwind Dining Group Co., Ltd.',
   taxId: '24581930',
-  contactName: '林採購',
+  contactName: 'Lin Procurement',
   phone: '02-2700-8899',
-  address: '台北市大安區信義路四段 188 號 7 樓'
+  address: '7F, No. 188, Sec. 4, Xinyi Rd., Da’an Dist., Taipei City'
 }
 
 function sendOtp() {
   errorMsg.value = ''
   const cleanEmail = email.value.trim()
   if (!cleanEmail || !cleanEmail.includes('@')) {
-    errorMsg.value = '請輸入有效的企業電子信箱'
+    errorMsg.value = 'Please enter a valid corporate email address.'
     return
   }
   sentDemoOtp.value = '842910'
@@ -49,7 +49,7 @@ function handleVerifyAndEnter() {
   errorMsg.value = ''
   const cleanOtp = otpCode.value.trim()
   if (!/^\d{6}$/.test(cleanOtp)) {
-    errorMsg.value = '請輸入 6 碼數字驗證碼'
+    errorMsg.value = 'Please enter a 6-digit verification code.'
     return
   }
 
@@ -61,7 +61,7 @@ function handleVerifyAndEnter() {
     return
   }
 
-  // 初次採購開通驗證
+  // First-time onboarding validation
   const company = onboardingForm.value.companyName.trim()
   const tax = onboardingForm.value.taxId.trim()
   const contact = onboardingForm.value.contactName.trim()
@@ -69,11 +69,11 @@ function handleVerifyAndEnter() {
   const addr = onboardingForm.value.address.trim()
 
   if (!company || !tax || !contact || !phone || !addr) {
-    errorMsg.value = '請完整填寫公司名稱、統一編號、採購聯絡人、電話與收貨地址'
+    errorMsg.value = 'Please complete company name, tax ID, buyer contact, phone, and delivery address.'
     return
   }
   if (!/^\d{8}$/.test(tax)) {
-    errorMsg.value = '統一編號須為 8 碼數字'
+    errorMsg.value = 'Tax ID must be an 8-digit number.'
     return
   }
 
@@ -104,31 +104,31 @@ function switchMode(mode) {
 <template>
   <main class="login-page-container">
     <div class="login-layout">
-      <!-- 左側：B2B 採購平台說明卡 -->
+      <!-- Left: B2B Portal Overview Card -->
       <section class="brand-panel">
-        <span class="panel-tag">NORTHWIND B2B 企業採購入口</span>
-        <h2 class="panel-heading">專為餐飲集團、門市與中央廚房打造的整箱批發系統</h2>
+        <span class="panel-tag">NORTHWIND B2B ENTERPRISE PORTAL</span>
+        <h2 class="panel-heading">Wholesale Case Ordering Built for Restaurants, Stores & Central Kitchens</h2>
         <p class="panel-desc">
-          綁定公司統一編號後，即可查看整箱批發價、分溫層商業貨運試算，並直接產生三聯式電子發票與採購對帳單。
+          Link your company Tax ID to unlock wholesale case pricing, temperature-zone freight estimates, triplicate e-invoices, and procurement statements.
         </p>
 
         <ul class="feature-list">
           <li>
-            <strong>免記複雜密碼・信箱 OTP 驗證</strong>
-            <span>透過企業工作信箱接收一次性驗證碼即可登入採購。</span>
+            <strong>Passwordless Login · Email OTP</strong>
+            <span>Sign in quickly with a one-time verification code sent to your work email.</span>
           </li>
           <li>
-            <strong>統編與收貨窗口自動帶入</strong>
-            <span>開通時設定一次買受人抬頭、統編與卸貨地址，結帳免重複輸入。</span>
+            <strong>Auto-Filled Tax ID & Receiving Window</strong>
+            <span>Save buyer title, Tax ID, and dock/receiving address once during onboarding to skip repetitive checkout entry.</span>
           </li>
           <li>
-            <strong>多溫層商業貨運與彈性金流</strong>
-            <span>支援常溫企業貨運、急單專車、低溫冷鏈配送，以及第三方金流與專屬虛擬帳號對帳。</span>
+            <strong>Multi-Zone Freight & Flexible Settlement</strong>
+            <span>Supports ambient commercial freight, express dispatch, cold-chain delivery, third-party gateways, and virtual accounts.</span>
           </li>
         </ul>
       </section>
 
-      <!-- 右側：登入 / 統編開通表單卡 -->
+      <!-- Right: Sign-In / Tax ID Onboarding Card -->
       <section class="auth-card">
         <div class="mode-tabs">
           <button
@@ -137,7 +137,7 @@ function switchMode(mode) {
             :class="{ active: authMode === 'existing' }"
             @click="switchMode('existing')"
           >
-            既有企業帳號登入
+            Existing Account Sign In
           </button>
           <button
             type="button"
@@ -145,7 +145,7 @@ function switchMode(mode) {
             :class="{ active: authMode === 'register' }"
             @click="switchMode('register')"
           >
-            初次採購・統編開通
+            New Buyer · Tax ID Setup
           </button>
         </div>
 
@@ -153,10 +153,10 @@ function switchMode(mode) {
           {{ errorMsg }}
         </div>
 
-        <!-- 步驟一：輸入企業信箱 -->
+        <!-- Step 1: Enter Corporate Email -->
         <div v-if="step === 'email'" class="form-stack">
           <div class="field-group">
-            <label>企業工作電子信箱 <span class="req">*</span></label>
+            <label>Corporate Email <span class="req">*</span></label>
             <input
               v-model="email"
               type="email"
@@ -168,55 +168,55 @@ function switchMode(mode) {
           <p class="helper-note">
             {{
               authMode === 'existing'
-                ? '系統將寄送 6 碼一次性登入驗證碼至您的企業信箱。'
-                : '驗證信箱後，下一步將填寫公司名稱與 8 碼統一編號完成企業開通。'
+                ? 'We will send a 6-digit one-time sign-in code to your work email.'
+                : 'After verifying your email, you will enter your company name and 8-digit Tax ID to activate B2B ordering.'
             }}
           </p>
 
           <button type="button" class="primary-btn full" @click="sendOtp">
-            發送 6 碼登入驗證碼
+            Send 6-Digit Sign-In Code
           </button>
         </div>
 
-        <!-- 步驟二：輸入 OTP 驗證碼（若為新企業則一併填寫統編資料） -->
+        <!-- Step 2: Enter OTP (and Tax ID Onboarding Info for New Buyers) -->
         <div v-else class="form-stack">
           <div class="otp-sent-box">
             <div>
-              已發送驗證碼至 <strong>{{ email }}</strong>
+              Verification code sent to <strong>{{ email }}</strong>
             </div>
-            <button type="button" class="text-link" @click="step = 'email'">變更信箱</button>
+            <button type="button" class="text-link" @click="step = 'email'">Change Email</button>
           </div>
 
           <div class="demo-otp-hint">
-            前端預覽測試驗證碼：<strong>{{ sentDemoOtp }}</strong>（已自動帶入）
+            Demo preview code: <strong>{{ sentDemoOtp }}</strong> (auto-filled)
           </div>
 
           <div class="field-group">
-            <label>6 碼一次性驗證碼 <span class="req">*</span></label>
+            <label>6-Digit One-Time Code <span class="req">*</span></label>
             <input
               v-model="otpCode"
               type="text"
               maxlength="6"
-              placeholder="請輸入 6 碼數字"
+              placeholder="Enter 6 digits"
             />
           </div>
 
           <template v-if="authMode === 'register'">
             <hr class="sub-divider" />
-            <div class="sub-title">企業買受人與預設收貨資訊</div>
+            <div class="sub-title">Buyer Entity & Default Delivery Details</div>
 
             <div class="field-group">
-              <label>公司名稱（買受人全銜）<span class="req">*</span></label>
+              <label>Company Name (Legal Buyer Title) <span class="req">*</span></label>
               <input
                 v-model="onboardingForm.companyName"
                 type="text"
-                placeholder="例如：好食光餐飲有限公司"
+                placeholder="e.g., Good Harvest Dining Co., Ltd."
               />
             </div>
 
             <div class="two-col">
               <div class="field-group">
-                <label>統一編號（8 碼）<span class="req">*</span></label>
+                <label>Tax ID (8 Digits) <span class="req">*</span></label>
                 <input
                   v-model="onboardingForm.taxId"
                   type="text"
@@ -226,17 +226,17 @@ function switchMode(mode) {
               </div>
 
               <div class="field-group">
-                <label>採購聯絡人 <span class="req">*</span></label>
+                <label>Buyer Contact <span class="req">*</span></label>
                 <input
                   v-model="onboardingForm.contactName"
                   type="text"
-                  placeholder="王經理"
+                  placeholder="Alex Wang"
                 />
               </div>
             </div>
 
             <div class="field-group">
-              <label>聯絡電話 <span class="req">*</span></label>
+              <label>Phone Number <span class="req">*</span></label>
               <input
                 v-model="onboardingForm.phone"
                 type="text"
@@ -245,17 +245,17 @@ function switchMode(mode) {
             </div>
 
             <div class="field-group">
-              <label>預設企業收貨地址 <span class="req">*</span></label>
+              <label>Default Delivery Address <span class="req">*</span></label>
               <input
                 v-model="onboardingForm.address"
                 type="text"
-                placeholder="請輸入門市、倉庫或辦公室地址"
+                placeholder="Enter store, warehouse, or office address"
               />
             </div>
           </template>
 
           <button type="button" class="primary-btn full" @click="handleVerifyAndEnter">
-            {{ authMode === 'existing' ? '驗證並進入採購目錄' : '完成統編綁定並進入採購目錄' }}
+            {{ authMode === 'existing' ? 'Verify & Enter Catalog' : 'Complete Tax ID Setup & Enter Catalog' }}
           </button>
         </div>
       </section>
