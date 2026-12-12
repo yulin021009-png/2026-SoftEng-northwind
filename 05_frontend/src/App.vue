@@ -1,6 +1,7 @@
 <script setup>
 import { createOrder } from './api/client'
 import { ref, computed } from 'vue'
+import { counties } from './data/counties'
 import CatalogView from './views/CatalogView.vue'
 import LoginView from './views/LoginView.vue'
 import OrdersView from './views/OrdersView.vue'
@@ -24,6 +25,7 @@ const buyerInfo = ref({
   taxId: '',
   contactName: '',
   phone: '',
+  territoryId: '',
   address: '',
   shippingMethod: 'hct-ambient',
   paymentMethod: 'gateway-card',
@@ -37,6 +39,7 @@ const requiredFields = [
   { key: 'taxId', label: 'Tax ID' },
   { key: 'contactName', label: 'Buyer Contact' },
   { key: 'phone', label: 'Phone Number' },
+  { key: 'territoryId', label: 'Delivery County / City' },
   { key: 'address', label: 'Delivery Address' },
   { key: 'invoiceType', label: 'Invoice Type' }
 ]
@@ -204,6 +207,7 @@ function handleLoginSuccess(companyProfile) {
   buyerInfo.value.taxId = companyProfile.taxId
   buyerInfo.value.contactName = companyProfile.contactName
   buyerInfo.value.phone = companyProfile.phone
+  buyerInfo.value.territoryId = companyProfile.territoryId
   buyerInfo.value.address = companyProfile.address
   openCatalog()
 }
@@ -215,6 +219,7 @@ function handleLogout() {
   buyerInfo.value.taxId = ''
   buyerInfo.value.contactName = ''
   buyerInfo.value.phone = ''
+  buyerInfo.value.territoryId = ''
   buyerInfo.value.address = ''
 }
 
@@ -315,6 +320,7 @@ async function submitB2BOrder() {
       taxId: buyerInfo.value.taxId.trim(),
       contactName: buyerInfo.value.contactName.trim(),
       phone: buyerInfo.value.phone.trim(),
+      territoryId: buyerInfo.value.territoryId,
       address: buyerInfo.value.address.trim(),
       poNumber: buyerInfo.value.poNumber.trim(),
       shippingTitle: activeShippingOption.value.title,
@@ -612,6 +618,7 @@ function simulatePaymentSuccess() {
             <h3>Freight & Receiving Window</h3>
             <p>Shipping: {{ createdOrder.shippingTitle }}</p>
             <p>Contact: {{ createdOrder.contactName }} ({{ createdOrder.phone }})</p>
+            <p>County / City: {{ createdOrder.county }}</p>
             <p>Address: {{ createdOrder.address }}</p>
           </div>
         </div>
@@ -787,6 +794,18 @@ function simulatePaymentSuccess() {
                 @input="clearFieldError('phone')"
               />
               <span v-if="fieldErrors.phone" class="field-error">{{ fieldErrors.phone }}</span>
+            </div>
+
+            <div class="form-field full-span" :class="{ 'has-error': fieldErrors.territoryId }">
+              <label>Delivery County / City <span class="req-star">*</span></label>
+              <select
+                v-model="buyerInfo.territoryId"
+                @change="clearFieldError('territoryId')"
+              >
+                <option value="" disabled>Select county / city</option>
+                <option v-for="c in counties" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
+              <span v-if="fieldErrors.territoryId" class="field-error">{{ fieldErrors.territoryId }}</span>
             </div>
 
             <div class="form-field full-span" :class="{ 'has-error': fieldErrors.address }">

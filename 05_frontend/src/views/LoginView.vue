@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { counties } from '../data/counties'
 
 const emit = defineEmits(['login-success'])
 
@@ -20,6 +21,7 @@ const onboardingForm = ref({
   taxId: '',
   contactName: '',
   phone: '',
+  territoryId: '',
   address: ''
 })
 
@@ -30,6 +32,7 @@ const presetAccount = {
   taxId: '24581930',
   contactName: 'Lin Procurement',
   phone: '02-2700-8899',
+  territoryId: 'TW-TPE',
   address: '7F, No. 188, Sec. 4, Xinyi Rd., Da’an Dist., Taipei City'
 }
 
@@ -66,10 +69,11 @@ function handleVerifyAndEnter() {
   const tax = onboardingForm.value.taxId.trim()
   const contact = onboardingForm.value.contactName.trim()
   const phone = onboardingForm.value.phone.trim()
+  const territoryId = onboardingForm.value.territoryId
   const addr = onboardingForm.value.address.trim()
 
-  if (!company || !tax || !contact || !phone || !addr) {
-    errorMsg.value = 'Please complete company name, tax ID, buyer contact, phone, and delivery address.'
+  if (!company || !tax || !contact || !phone || !territoryId || !addr) {
+    errorMsg.value = 'Please complete company name, tax ID, buyer contact, phone, delivery county, and address.'
     return
   }
   if (!/^\d{8}$/.test(tax)) {
@@ -83,6 +87,7 @@ function handleVerifyAndEnter() {
     taxId: tax,
     contactName: contact,
     phone,
+    territoryId,
     address: addr
   })
 }
@@ -242,6 +247,14 @@ function switchMode(mode) {
                 type="text"
                 placeholder="02-2345-6789"
               />
+            </div>
+
+            <div class="field-group">
+              <label>Delivery County / City <span class="req">*</span></label>
+              <select v-model="onboardingForm.territoryId">
+                <option value="" disabled>Select county / city</option>
+                <option v-for="c in counties" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
             </div>
 
             <div class="field-group">
@@ -408,7 +421,8 @@ function switchMode(mode) {
   color: #e31837;
 }
 
-.field-group input {
+.field-group input,
+.field-group select {
   height: 38px;
   padding: 0 12px;
   border: 1px solid #cbd5e1;
@@ -416,7 +430,8 @@ function switchMode(mode) {
   font-size: 14px;
 }
 
-.field-group input:focus {
+.field-group input:focus,
+.field-group select:focus {
   outline: none;
   border-color: #0073e9;
 }

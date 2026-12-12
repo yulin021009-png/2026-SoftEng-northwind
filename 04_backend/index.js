@@ -74,6 +74,7 @@ app.post('/api/orders', async (req, res) => {
       contactName,
       phone,
       address,
+      territoryId,
       poNumber = '',
       shippingTitle = '',
       shippingFee = 0,
@@ -85,7 +86,7 @@ app.post('/api/orders', async (req, res) => {
       grandTotal = 0
     } = req.body || {}
 
-    if (!companyName || !taxId || !contactName || !phone || !address) {
+    if (!companyName || !taxId || !contactName || !phone || !address || !territoryId) {
       return res.status(400).json({ ok: false, error: 'Missing required buyer or delivery fields.' })
     }
     if (!/^\d{8}$/.test(String(taxId).trim())) {
@@ -95,15 +96,57 @@ app.post('/api/orders', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Order items cannot be empty.' })
     }
 
+    // 依送貨縣市找出轄區負責員工
+    const territoryRes = await client.query(
+      `
+        SELECT t.territory_description AS county, et.employee_id
+        FROM territories t
+        JOIN employee_territories et ON et.territory_id = t.territory_id
+        WHERE t.territory_id = $1 AND t.territory_id LIKE 'TW-%'
+        ORDER BY et.employee_id
+        LIMIT 1
+      `,
+      [String(territoryId)]
+    )
+    if (territoryRes.rows.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Delivery to the selected county is not available.' })
+    }
+    const { county, employee_id: employeeId } = territoryRes.rows[0]
+
     await client.query('BEGIN')
+    // order_id 與 customer_id 皆以目前最大值 + 1 產生，需避免同時下單取到相同編號
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('b2b_create_order'))")
 
     // 若 order_id 非自動遞增，改用 MAX(order_id) + 1 避免主鍵衝突
     const maxIdRes = await client.query('SELECT COALESCE(MAX(order_id), 10248)::int AS max_id FROM orders')
     const nextOrderId = Number(maxIdRes.rows[0]?.max_id || 10248) + 1
 
-    // 若 orders.customer_id 有外鍵約束，先取一筆既有 customer_id 作 fallback
-    const custRes = await client.query('SELECT customer_id FROM customers LIMIT 1')
-    const fallbackCustomerId = custRes.rows[0]?.customer_id || null
+    // 以統編對應客戶；第一次下單的公司自動建立客戶資料（編號 T0001 起）
+    const cleanTaxId = String(taxId).trim()
+    const custRes = await client.query('SELECT customer_id FROM customers WHERE tax_id = $1', [cleanTaxId])
+    let customerId = custRes.rows[0]?.customer_id
+    if (!customerId) {
+      const maxCustRes = await client.query(
+        "SELECT COALESCE(MAX(SUBSTRING(customer_id FROM 2)::int), 0) AS max_no FROM customers WHERE customer_id ~ '^T[0-9]{4}$'"
+      )
+      customerId = `T${String(Number(maxCustRes.rows[0].max_no) + 1).padStart(4, '0')}`
+      await client.query(
+        `
+          INSERT INTO customers (customer_id, company_name, contact_name, address, city, country, phone, tax_id)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `,
+        [
+          customerId,
+          String(companyName).trim().slice(0, 40),
+          String(contactName).trim().slice(0, 30),
+          String(address).trim().slice(0, 60),
+          county,
+          'Taiwan',
+          String(phone).trim().slice(0, 24),
+          cleanTaxId
+        ]
+      )
+    }
 
     const todayStr = new Date().toISOString().slice(0, 10)
     const shipName = `${String(companyName).trim()} (${String(taxId).trim()}) - ${String(contactName).trim()}`.slice(0, 40)
@@ -120,15 +163,18 @@ app.post('/api/orders', async (req, res) => {
         po_number,
         payment_method,
         invoice_type,
-        grand_total
+        grand_total,
+        employee_id,
+        ship_city,
+        ship_country
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
       RETURNING *
     `
 
     const orderResult = await client.query(insertOrderSql, [
       nextOrderId,
-      fallbackCustomerId,
+      customerId,
       todayStr,
       Number(shippingFee) || 0,
       shipName,
@@ -137,7 +183,10 @@ app.post('/api/orders', async (req, res) => {
       String(poNumber).trim() || null,
       paymentMethodId,
       invoiceType,
-      Number(grandTotal) || 0
+      Number(grandTotal) || 0,
+      employeeId,
+      county,
+      'Taiwan'
     ])
 
     const savedOrder = orderResult.rows[0]
@@ -174,6 +223,7 @@ app.post('/api/orders', async (req, res) => {
         contactName: String(contactName).trim(),
         phone: String(phone).trim(),
         address: String(address).trim(),
+        county,
         poNumber: savedOrder.po_number || '',
         shippingTitle,
         shippingFee: Number(savedOrder.freight ?? shippingFee ?? 0),
