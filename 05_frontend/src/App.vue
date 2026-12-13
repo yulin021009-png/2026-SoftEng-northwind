@@ -1,6 +1,6 @@
 <script setup>
 import { createOrder, fetchOrders, fetchProducts } from './api/client'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { counties } from './data/counties'
 import CatalogView from './views/CatalogView.vue'
 import LoginView from './views/LoginView.vue'
@@ -23,6 +23,23 @@ const postLoginTab = ref('catalog')
 const isLoggedIn = ref(false)
 const currentCompany = ref(null)
 
+function formatLocalDate(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function defaultRequiredDate(method) {
+  const days = method === 'dedicated-van' ? 1 : 3
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  return formatLocalDate(d)
+}
+
+const todayDateStr = formatLocalDate(new Date())
+const userEditedRequiredDate = ref(false)
+
 const buyerInfo = ref({
   companyName: '',
   taxId: '',
@@ -31,11 +48,21 @@ const buyerInfo = ref({
   territoryId: '',
   address: '',
   shippingMethod: 'hct-ambient',
+  requiredDate: defaultRequiredDate('hct-ambient'),
   paymentMethod: 'gateway-card',
   invoiceType: 'triplicate',
   poNumber: '',
   note: ''
 })
+
+watch(
+  () => buyerInfo.value.shippingMethod,
+  (method) => {
+    if (!userEditedRequiredDate.value) {
+      buyerInfo.value.requiredDate = defaultRequiredDate(method)
+    }
+  }
+)
 
 const requiredFields = [
   { key: 'companyName', label: 'Company Name (Buyer)' },
@@ -383,6 +410,8 @@ async function submitB2BOrder() {
       territoryId: buyerInfo.value.territoryId,
       address: buyerInfo.value.address.trim(),
       poNumber: buyerInfo.value.poNumber.trim(),
+      requiredDate: buyerInfo.value.requiredDate,
+      shippingMethodId: buyerInfo.value.shippingMethod,
       shippingTitle: activeShippingOption.value.title,
       shippingFee: shippingFee.value,
       paymentMethodId: buyerInfo.value.paymentMethod,
@@ -914,7 +943,17 @@ function simulatePaymentSuccess() {
               <span v-if="fieldErrors.invoiceType" class="field-error">{{ fieldErrors.invoiceType }}</span>
             </div>
 
-            <div class="form-field full-span">
+            <div class="form-field">
+              <label>Requested Delivery Date</label>
+              <input
+                v-model="buyerInfo.requiredDate"
+                type="date"
+                :min="todayDateStr"
+                @input="userEditedRequiredDate = true"
+              />
+            </div>
+
+            <div class="form-field">
               <label>Warehouse / Receiving Notes <span class="opt-tag">(Optional)</span></label>
               <input
                 v-model="buyerInfo.note"

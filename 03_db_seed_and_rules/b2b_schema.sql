@@ -70,3 +70,10 @@ FROM (VALUES
 WHERE NOT EXISTS (
     SELECT 1 FROM employee_territories et WHERE et.territory_id = v.territory_id
 );
+
+-- B2B 顧客端配送方式對應物流商（下單時寫入 orders.ship_via，供員工端顯示物流商與聯絡電話）
+INSERT INTO shippers (shipper_id, company_name, phone) VALUES
+    (7, 'HCT Logistics (Ambient)', '02-412-8866'),
+    (8, 'Northwind Express Van',   '02-2700-8800'),
+    (9, 'Northwind Cold-Chain',    '02-2700-8818')
+ON CONFLICT (shipper_id) DO NOTHING;

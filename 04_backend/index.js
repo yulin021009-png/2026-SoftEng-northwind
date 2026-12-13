@@ -177,6 +177,8 @@ app.post('/api/orders', async (req, res) => {
       address,
       territoryId,
       poNumber = '',
+      requiredDate = '',
+      shippingMethodId = '',
       shippingTitle = '',
       shippingFee = 0,
       paymentMethodId = 'gateway-card',
@@ -252,7 +254,27 @@ app.post('/api/orders', async (req, res) => {
       )
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10)
+    const now = new Date()
+    const todayStr = now.toISOString().slice(0, 10)
+    const shipperByMethod = {
+      'hct-ambient': 7,
+      'dedicated-van': 8,
+      'cold-chain': 9
+    }
+    const inferredShipVia =
+      shipperByMethod[shippingMethodId] ||
+      (/cold/i.test(shippingTitle) ? 9 : /express|van/i.test(shippingTitle) ? 8 : 7)
+
+    const defaultLeadDays = inferredShipVia === 8 ? 1 : 3
+    const defaultRequiredDate = new Date(now.getTime() + defaultLeadDays * 86400000)
+      .toISOString()
+      .slice(0, 10)
+    const cleanRequiredDate = String(requiredDate || '').trim()
+    const requiredDateStr =
+      /^\d{4}-\d{2}-\d{2}$/.test(cleanRequiredDate) && cleanRequiredDate >= todayStr
+        ? cleanRequiredDate
+        : defaultRequiredDate
+
     const shipName = `${String(companyName).trim()} (${String(taxId).trim()}) - ${String(contactName).trim()}`.slice(0, 40)
     const shipAddress = `${String(address).trim()} [${String(phone).trim()}]`.slice(0, 60)
     const insertOrderSql = `
@@ -260,6 +282,8 @@ app.post('/api/orders', async (req, res) => {
         order_id,
         customer_id,
         order_date,
+        required_date,
+        ship_via,
         freight,
         ship_name,
         ship_address,
@@ -272,7 +296,7 @@ app.post('/api/orders', async (req, res) => {
         ship_city,
         ship_country
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
       RETURNING *
     `
 
@@ -280,6 +304,8 @@ app.post('/api/orders', async (req, res) => {
       nextOrderId,
       customerId,
       todayStr,
+      requiredDateStr,
+      inferredShipVia,
       Number(shippingFee) || 0,
       shipName,
       shipAddress,
@@ -334,6 +360,8 @@ app.post('/api/orders', async (req, res) => {
         address: String(address).trim(),
         county,
         poNumber: savedOrder.po_number || '',
+        requiredDate: requiredDateStr,
+        shipVia: inferredShipVia,
         shippingTitle,
         shippingFee: Number(savedOrder.freight ?? shippingFee ?? 0),
         paymentMethodId: savedOrder.payment_method || paymentMethodId,
@@ -359,19 +387,23 @@ app.get('/api/orders', async (req, res) => {
   try {
     const ordersRes = await pool.query(`
       SELECT
-        order_id,
-        customer_id,
-        order_date,
-        freight,
-        ship_name,
-        ship_address,
-        status,
-        po_number,
-        payment_method,
-        invoice_type,
-        grand_total
-      FROM orders
-      ORDER BY order_id DESC
+        o.order_id,
+        o.customer_id,
+        o.order_date,
+        o.required_date,
+        o.ship_via,
+        s.company_name AS shipper_name,
+        o.freight,
+        o.ship_name,
+        o.ship_address,
+        o.status,
+        o.po_number,
+        o.payment_method,
+        o.invoice_type,
+        o.grand_total
+      FROM orders o
+      LEFT JOIN shippers s ON s.shipper_id = o.ship_via
+      ORDER BY o.order_id DESC
       LIMIT 50
     `)
 
@@ -444,12 +476,17 @@ app.get('/api/orders', async (req, res) => {
       const taxId = taxMatch && taxMatch[1].length === 8 ? taxMatch[1] : '24581930'
 
       const freightNum = Number(row.freight ?? 0)
+      const shippingTitleByShipVia = {
+        7: 'Ambient Commercial Freight (HCT Logistics)',
+        8: 'Dedicated Express Van (Urgent Route)',
+        9: 'Cold-Chain Freight (Chilled 0–7°C / Frozen -18°C)'
+      }
       const shippingTitle =
-        row.payment_method === 'cold-chain'
-          ? 'Cold-Chain Freight (Chilled 0–7°C / Frozen -18°C)'
-          : freightNum === 600
-            ? 'Dedicated Express Van (Urgent Route)'
-            : 'Ambient Commercial Freight (HCT Logistics)'
+        shippingTitleByShipVia[row.ship_via] ||
+        row.shipper_name ||
+        (freightNum === 600
+          ? 'Dedicated Express Van (Urgent Route)'
+          : 'Ambient Commercial Freight (HCT Logistics)')
 
       const computedSubtotal = items.reduce((s, i) => s + i.unitPrice * i.qty, 0)
       const grandTotal =
