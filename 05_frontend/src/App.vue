@@ -1,5 +1,5 @@
 <script setup>
-import { createOrder, fetchProducts } from './api/client'
+import { createOrder, fetchOrders, fetchProducts } from './api/client'
 import { ref, computed } from 'vue'
 import { counties } from './data/counties'
 import CatalogView from './views/CatalogView.vue'
@@ -18,6 +18,7 @@ import {
 // 'login' (Enterprise Sign-In & Tax ID Setup) | 'catalog' (Catalog) | 'orders' (Order History) | 'checkout-flow' (01 Cart → 02 Checkout → 03 Order & Payment)
 const activeTab = ref('catalog')
 const currentStep = ref('cart')
+const postLoginTab = ref('catalog')
 
 const isLoggedIn = ref(false)
 const currentCompany = ref(null)
@@ -198,7 +199,7 @@ const remainingForFreeShipping = computed(() =>
   Math.max(0, ambientFreeThreshold - subtotalBeforeTax.value)
 )
 
-function handleLoginSuccess(companyProfile) {
+async function handleLoginSuccess(companyProfile) {
   isLoggedIn.value = true
   currentCompany.value = {
     email: companyProfile.email,
@@ -211,12 +212,26 @@ function handleLoginSuccess(companyProfile) {
   buyerInfo.value.phone = companyProfile.phone
   buyerInfo.value.territoryId = companyProfile.territoryId
   buyerInfo.value.address = companyProfile.address
+
+  const targetTab = postLoginTab.value
+  postLoginTab.value = 'catalog'
+  if (targetTab === 'orders') {
+    openOrders()
+    return
+  }
+
   openCatalog()
+  try {
+    orderHistory.value = await fetchOrders()
+  } catch {
+    // OrdersView handles error messaging when opened
+  }
 }
 
 function handleLogout() {
   isLoggedIn.value = false
   currentCompany.value = null
+  orderHistory.value = []
   buyerInfo.value.companyName = ''
   buyerInfo.value.taxId = ''
   buyerInfo.value.contactName = ''
@@ -225,7 +240,8 @@ function handleLogout() {
   buyerInfo.value.address = ''
 }
 
-function openLogin() {
+function openLogin(returnTo = 'catalog') {
+  postLoginTab.value = returnTo
   activeTab.value = 'login'
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
@@ -378,7 +394,9 @@ async function submitB2BOrder() {
     })
 
     createdOrder.value = orderRecord
-    orderHistory.value = [orderRecord, ...orderHistory.value]
+    if (isLoggedIn.value) {
+      orderHistory.value = [orderRecord, ...orderHistory.value]
+    }
     copiedAccount.value = false
     currentStep.value = 'confirmed'
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -438,7 +456,7 @@ function simulatePaymentSuccess() {
               :class="{ active: activeTab === 'orders' }"
               @click="openOrders"
             >
-              Orders ({{ orderHistory.length }})
+              {{ isLoggedIn ? `Orders (${orderHistory.length})` : 'Orders' }}
             </button>
           </nav>
         </div>
@@ -486,11 +504,17 @@ function simulatePaymentSuccess() {
               type="button"
               class="login-action-btn"
               :class="{ active: activeTab === 'login' }"
-              @click="openLogin"
+              @click="openLogin('catalog')"
             >
               Sign In / Tax ID Setup
             </button>
           </template>
+
+          <span class="header-sep">|</span>
+
+          <a href="/employee.html" class="employee-portal-link" title="Go to Northwind Employee Portal">
+            Employee Portal
+          </a>
         </div>
       </div>
     </header>
@@ -532,6 +556,9 @@ function simulatePaymentSuccess() {
 
     <OrdersView
       v-else-if="activeTab === 'orders'"
+      :is-logged-in="isLoggedIn"
+      :current-company="currentCompany"
+      @open-login="openLogin('orders')"
       @go-cart="openCart"
       @go-catalog="openCatalog"
     />
@@ -1229,6 +1256,28 @@ function simulatePaymentSuccess() {
 .account-ghost-btn:hover {
   border-color: #94a3b8;
   color: #0f172a;
+}
+
+.employee-portal-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+  background: #f8fafc;
+  color: #0f3d7a;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.employee-portal-link:hover {
+  background: #0f3d7a;
+  border-color: #0f3d7a;
+  color: #ffffff;
 }
 
 .step-indicator {
