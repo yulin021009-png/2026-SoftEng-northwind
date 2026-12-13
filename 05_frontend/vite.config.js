@@ -25,9 +25,19 @@ export default defineConfig({
     },
   },
   server: {
+    // 允許透過 ngrok 等反向代理或外部網域存取開發伺服器
+    allowedHosts: true,
     proxy: {
-      // 開發時將 API 請求轉給本機 FastAPI（06_backend）
-      '/api': 'http://127.0.0.1:8000',
+      // 員工端 API（較具體的前綴須放在前面）轉給本機 FastAPI（06_backend）
+      '/api/employee': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      // 顧客端 B2B API 轉給本機 Express（04_backend）
+      '/api': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
     },
   },
 })
